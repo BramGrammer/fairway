@@ -61,6 +61,12 @@ export const MAX_EVENTS = 2000;
 export const FLAP_WINDOW_MS = 3_600_000;
 /** A silence longer than this between two checks is recorded as a Gap. */
 export const GAP_MS = 120_000;
+/**
+ * How long a Subject must stay out of the config before it counts as removed. Right after a reload Caddy briefly
+ * reports nothing for some Subjects (upstream health, for one), and dropping them then would make every one of them
+ * a new Subject, with no previous State, ten seconds later.
+ */
+export const REMOVE_AFTER_MS = 120_000;
 const SAVE_MS = 60_000;
 const FILE_VERSION = 1;
 
@@ -156,6 +162,8 @@ export class EventTracker {
   private events: EventRecord[] = [];
   private subjects = new Map<string, SubjectState>();
   private pending = new Map<string, { state: StateName; since: number; detail?: string }>();
+  /** Since when each Subject has been missing from the config; only kept in memory. */
+  private missing = new Map<string, number>();
   private nextId = 1;
   /** The latest time any event covers, which retention counts back from. */
   private newest = 0;
@@ -247,13 +255,21 @@ export class EventTracker {
     this.releaseIfStable(subject, now);
   }
 
-  /** Subjects of `kind` that are no longer configured stop being watched. */
+  /** Subjects of `kind` that have been out of the config for `REMOVE_AFTER_MS` stop being watched. */
   sync(kind: SubjectKind, present: Iterable<string>, now = this.clock()): void {
     const keep = new Set(present);
     for (const subject of [...this.subjects.keys()]) {
-      if (subjectKind(subject) !== kind || keep.has(subject)) continue;
+      if (subjectKind(subject) !== kind) continue;
+      if (keep.has(subject)) {
+        this.missing.delete(subject);
+        continue;
+      }
+      const since = this.missing.get(subject) ?? now;
+      this.missing.set(subject, since);
+      if (now - since < REMOVE_AFTER_MS) continue;
       this.subjects.delete(subject);
       this.pending.delete(subject);
+      this.missing.delete(subject);
       this.add({ at: now, kind: "removed", subject, message: `${subjectName(subject)} is no longer configured` });
     }
   }

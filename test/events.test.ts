@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { NtfySender, ntfyLook, parseNtfyUrls, type AlertPayload, type AlertSender } from "../src/server/alerts.js";
 import { DEFAULT_POLICY, type AlertPolicy } from "../src/server/alert-policy.js";
-import { EventTracker, MAX_EVENTS, RETENTION_MS } from "../src/server/events.js";
+import { EventTracker, MAX_EVENTS, REMOVE_AFTER_MS, RETENTION_MS } from "../src/server/events.js";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 0, 1);
@@ -139,15 +139,28 @@ test("a Subject that leaves the config is closed without an Alert", async () => 
   t.observe("upstream:old:80", "ok", undefined, T0);
   t.observe("upstream:new:80", "ok", undefined, T0);
   t.sync("upstream", ["upstream:new:80"], T0 + MIN);
+  assert.equal(t.stateOf("upstream:old:80"), "ok", "a Subject missing for a moment is kept");
+  t.sync("upstream", ["upstream:new:80"], T0 + MIN + REMOVE_AFTER_MS);
   await t.flush();
   assert.equal(t.stateOf("upstream:old:80"), null);
   assert.equal(t.stateOf("upstream:new:80"), "ok");
   assert.equal(t.list()[0].kind, "removed");
   assert.equal(sent.length, 0);
-  assert.deepEqual(t.timeline(["upstream:old:80"], T0, T0 + 2 * MIN), [
-    { from: T0, to: T0 + MIN, state: "ok" },
-    { from: T0 + MIN, to: T0 + 2 * MIN, state: "unknown" },
+  assert.deepEqual(t.timeline(["upstream:old:80"], T0, T0 + 4 * MIN), [
+    { from: T0, to: T0 + MIN + REMOVE_AFTER_MS, state: "ok" },
+    { from: T0 + MIN + REMOVE_AFTER_MS, to: T0 + 4 * MIN, state: "unknown" },
   ]);
+});
+
+test("Subjects that vanish for a moment, as after a reload, come back with their State", () => {
+  const t = new EventTracker();
+  t.observe("upstream:a:80", "ok", undefined, T0);
+  t.sync("upstream", [], T0 + MIN);
+  t.sync("upstream", ["upstream:a:80"], T0 + MIN + 10_000);
+  t.sync("upstream", [], T0 + 2 * MIN);
+  t.sync("upstream", [], T0 + 2 * MIN + REMOVE_AFTER_MS - 1);
+  assert.equal(t.stateOf("upstream:a:80"), "ok");
+  assert.equal(t.list().some((e) => e.kind === "removed"), false);
 });
 
 test("sync leaves Subjects of other kinds alone", () => {
