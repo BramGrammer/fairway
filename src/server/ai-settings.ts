@@ -30,6 +30,17 @@ export function normalizeInterval(text: unknown): ReviewInterval | null {
   return REVIEW_INTERVALS.find((interval) => interval === value) ?? null;
 }
 
+/** The most tokens the Assistant's model may write in one answer: what is used until the Owner changes it, and the range it may be set to. */
+export const DEFAULT_ASSISTANT_MAX_TOKENS = 4_000;
+export const MIN_ASSISTANT_MAX_TOKENS = 500;
+export const MAX_ASSISTANT_MAX_TOKENS = 64_000;
+
+/** A limit as it is kept: a whole number of tokens within the range, given as a number or as digits. Null when it is not usable. */
+export function normalizeMaxTokens(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && /^\d{1,6}$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  return Number.isInteger(n) && n >= MIN_ASSISTANT_MAX_TOKENS && n <= MAX_ASSISTANT_MAX_TOKENS ? n : null;
+}
+
 /** What the Owner's model costs, in dollars per million tokens, to approximate the cost of a Conversation. */
 export interface AiPrice {
   input: number;
@@ -52,6 +63,8 @@ export interface AiEnv {
   assistantModel?: string | null;
   reviewModel?: string | null;
   reviewInterval?: string | null;
+  /** The environment's value, as text; one that is not usable counts as unset. */
+  assistantMaxTokens?: string | null;
 }
 
 interface SavedSettings {
@@ -62,6 +75,7 @@ interface SavedSettings {
   reviewModel?: string;
   reviewInterval?: ReviewInterval;
   assistantPrice?: AiPrice;
+  assistantMaxTokens?: number;
 }
 
 /** A change; null puts a field back to the environment's value. */
@@ -72,6 +86,7 @@ export interface AiPatch {
   reviewModel?: string | null;
   reviewInterval?: string | null;
   assistantPrice?: AiPrice | null;
+  assistantMaxTokens?: number | string | null;
 }
 
 export interface ModelView {
@@ -90,6 +105,8 @@ export interface AiSettingsView {
   reviewInterval: { value: ReviewInterval; default: ReviewInterval; overridden: boolean };
   /** What the Assistant's model costs per million tokens, when the Owner has said; null otherwise. */
   assistantPrice: AiPrice | null;
+  /** The most tokens the Assistant may write in one answer. */
+  assistantMaxTokens: { value: number; default: number; overridden: boolean };
   /** Per task: address and model are set. A key is optional, since local servers need none. */
   ready: Record<AiTask, boolean>;
 }
@@ -137,6 +154,8 @@ export class AiSettings {
     if (interval) next.reviewInterval = interval;
     const price = normalizePrice(data.assistantPrice);
     if (price) next.assistantPrice = price;
+    const maxTokens = normalizeMaxTokens(data.assistantMaxTokens);
+    if (maxTokens !== null) next.assistantMaxTokens = maxTokens;
     this.saved = next;
   }
 
@@ -147,6 +166,15 @@ export class AiSettings {
   /** How often a Review runs by itself. */
   reviewInterval(): ReviewInterval {
     return this.saved.reviewInterval ?? this.defaultInterval();
+  }
+
+  private defaultMaxTokens(): number {
+    return normalizeMaxTokens(this.env.assistantMaxTokens) ?? DEFAULT_ASSISTANT_MAX_TOKENS;
+  }
+
+  /** The most tokens the Assistant's model may write in one answer. */
+  assistantMaxTokens(): number {
+    return this.saved.assistantMaxTokens ?? this.defaultMaxTokens();
   }
 
   private defaultModel(task: AiTask): string | null {
@@ -185,6 +213,7 @@ export class AiSettings {
       reviewModel: this.modelView("review"),
       reviewInterval: { value: this.reviewInterval(), default: this.defaultInterval(), overridden: this.saved.reviewInterval !== undefined },
       assistantPrice: this.saved.assistantPrice ?? null,
+      assistantMaxTokens: { value: this.assistantMaxTokens(), default: this.defaultMaxTokens(), overridden: this.saved.assistantMaxTokens !== undefined },
       ready: this.ready(),
     };
   }
@@ -231,6 +260,14 @@ export class AiSettings {
         const price = normalizePrice(patch.assistantPrice);
         if (!price) return { ok: false, error: "Enter both prices as numbers of dollars per million tokens, zero or more." };
         next.assistantPrice = price;
+      }
+    }
+    if (patch.assistantMaxTokens !== undefined) {
+      if (patch.assistantMaxTokens === null) delete next.assistantMaxTokens;
+      else {
+        const maxTokens = normalizeMaxTokens(patch.assistantMaxTokens);
+        if (maxTokens === null) return { ok: false, error: `Enter a whole number of tokens from ${MIN_ASSISTANT_MAX_TOKENS} to ${MAX_ASSISTANT_MAX_TOKENS}.` };
+        next.assistantMaxTokens = maxTokens;
       }
     }
     const previous = this.saved;

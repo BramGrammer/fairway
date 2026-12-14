@@ -6,6 +6,7 @@
  * on the model's behalf, deploys or reloads.
  */
 import { chat, type AiEndpoint, type ChatMessage, type ChatTool, type ChatToolCall, type ChatUsage } from "./ai-endpoint.js";
+import { DEFAULT_ASSISTANT_MAX_TOKENS } from "./ai-settings.js";
 import { isLookupTool, type Lookup, type LookupStep } from "./assistant-lookup.js";
 import { applyEdits, EDIT_TOOL, EDIT_TOOL_NAME, parseEdits } from "./caddyfile-edits.js";
 import type { Finding } from "./findings.js";
@@ -13,8 +14,8 @@ import { maskCaddyfile, maskKnown, restoreSecrets, type Masking } from "./maskin
 
 /** Limits of a turn, in one place. Generous, but finite. */
 export const ASSISTANT_LIMITS = {
-  /** The most tokens the model may write in one answer. */
-  maxOutputTokens: 4_000,
+  /** The most tokens the model may write in one answer, until the Owner sets another in Settings. */
+  maxOutputTokens: DEFAULT_ASSISTANT_MAX_TOKENS,
   /** The most characters of the Conversation sent along with a turn, the Owner's messages and the answers so far. */
   maxConversationChars: 60_000,
   /** The most characters of Caddyfile sent. */
@@ -169,6 +170,8 @@ function systemParts(masking: Masking, findings: Finding[], lookups: boolean): A
 export interface TurnDeps {
   endpoint: AiEndpoint;
   model: string;
+  /** The most tokens the model may write in one answer. Defaults to `ASSISTANT_LIMITS.maxOutputTokens`. */
+  maxOutputTokens?: number;
   /** What the Assistant may look up besides the Caddyfile. Without it, it sees the Caddyfile and its Findings only. */
   lookup?: Lookup;
   /** Validation of a Caddyfile text: its Findings. */
@@ -231,6 +234,7 @@ export async function* runTurn(deps: TurnDeps, request: TurnRequest): AsyncGener
   const masking = request.masking ?? maskCaddyfile(request.text);
   const messages: ChatMessage[] = [{ role: "system", content: buildSystemPrompt(masking, findings, deps.lookup !== undefined) }, ...request.messages];
   yield { type: "context", parts: contextParts(masking, findings, request.messages, deps.lookup) };
+  const maxOutputTokens = deps.maxOutputTokens ?? ASSISTANT_LIMITS.maxOutputTokens;
   const lookup = deps.lookup?.session();
   // Rows the model has read once are swapped for their summary before the next round, or each round would pay for them again.
   let readOnce: Array<{ message: Extract<ChatMessage, { role: "tool" }>; condensed: string }> = [];
@@ -275,7 +279,7 @@ export async function* runTurn(deps: TurnDeps, request: TurnRequest): AsyncGener
     const roundStart = performance.now();
     const lookupOn = lookup?.available() ?? false;
     const offered: ChatTool[] = [...(toolCalls < ASSISTANT_LIMITS.maxToolCalls && failed < ASSISTANT_LIMITS.maxFailedValidations ? [EDIT_TOOL] : []), ...(lookupOn && deps.lookup ? deps.lookup.tools : [])];
-    for await (const event of chat(deps.endpoint, { model: deps.model, messages, tools: offered.length > 0 ? offered : undefined, maxTokens: ASSISTANT_LIMITS.maxOutputTokens, signal: deps.signal }, deps.fetchImpl)) {
+    for await (const event of chat(deps.endpoint, { model: deps.model, messages, tools: offered.length > 0 ? offered : undefined, maxTokens: maxOutputTokens, signal: deps.signal }, deps.fetchImpl)) {
       if (event.type === "text") {
         if (written !== "" && !separated) {
           separated = true;
@@ -367,5 +371,5 @@ export async function* runTurn(deps: TurnDeps, request: TurnRequest): AsyncGener
     yield { type: "proposal", text: proposed, valid: !findings.some((f) => f.level === "error"), findings, attempts, stored };
   }
   if (toolLimitHit) yield { type: "limit", message: `The Assistant used the limit of ${ASSISTANT_LIMITS.maxToolCalls} tool calls for one turn and stopped.${changed ? " The changes that applied are in the Proposal." : ""}` };
-  else if (truncated) yield { type: "limit", message: `The answer reached the limit of ${ASSISTANT_LIMITS.maxOutputTokens} tokens for one turn and was cut off. Ask a narrower question, or ask it to continue.` };
+  else if (truncated) yield { type: "limit", message: `The answer reached the limit of ${maxOutputTokens} tokens and was cut off. Ask a narrower question, ask it to continue, or raise the limit in Settings.` };
 }

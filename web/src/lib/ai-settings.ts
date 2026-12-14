@@ -10,6 +10,8 @@ export interface AiSettingsView {
   reviewInterval: { value: ReviewInterval; default: ReviewInterval; overridden: boolean }
   /** What the Assistant's model costs per million tokens, when the Owner has said. */
   assistantPrice: AiPrice | null
+  /** The most tokens the Assistant may write in one answer. */
+  assistantMaxTokens: { value: number; default: number; overridden: boolean }
   /** Per task: address and model are set. */
   ready: { assistant: boolean; review: boolean }
 }
@@ -55,6 +57,7 @@ export interface AiPutBody {
   reviewModel?: string | null
   reviewInterval?: ReviewInterval | null
   assistantPrice?: AiPrice | null
+  assistantMaxTokens?: number | null
 }
 
 /** The body for saving the Assistant's prices. Both are needed, and an empty one counts as zero only when typed as 0. */
@@ -64,6 +67,20 @@ export function priceBody(input: string, output: string): { ok: true; body: AiPu
   if (![i, o].every((n) => Number.isFinite(n) && n >= 0)) return { ok: false, error: "Enter both prices as numbers, zero or more." }
   return { ok: true, body: { assistantPrice: { input: i, output: o } } }
 }
+
+export const MIN_MAX_TOKENS = 500
+export const MAX_MAX_TOKENS = 64_000
+
+/** The body for saving the Assistant's answer limit. Empty is refused, since resetting is its own action. */
+export function maxTokensBody(text: string): { ok: true; body: AiPutBody } | { ok: false; error: string } {
+  const value = text.trim().replace(/[.,\s]/g, "")
+  const n = /^\d+$/.test(value) ? Number(value) : NaN
+  if (!Number.isInteger(n) || n < MIN_MAX_TOKENS || n > MAX_MAX_TOKENS) return { ok: false, error: `Enter a whole number of tokens from ${MIN_MAX_TOKENS.toLocaleString("en")} to ${MAX_MAX_TOKENS.toLocaleString("en")}.` }
+  return { ok: true, body: { assistantMaxTokens: n } }
+}
+
+export const describeMaxTokens = (view: AiSettingsView["assistantMaxTokens"]) =>
+  `Per answer, and a model that thinks first spends some of it on that. Longer answers cost more. ${view.overridden ? `Default ${view.default.toLocaleString("en")}.` : "Taken from the environment or the default."}`
 
 export const describePrice = (price: AiPrice | null) => (price ? "Used for the approximate cost shown on the Assistant's token indicator." : "Not set, so no cost is shown. Prices are in dollars per million tokens.")
 

@@ -29,6 +29,7 @@ export interface Config {
   aiReviewModel: string | null;
   /** Default for how often a Review runs: off, 6h, 12h, 24h or weekly; null means 24h. */
   aiReviewInterval: string | null;
+  aiAssistantMaxTokens: string | null;
   webRoot: string;
   /** The Owner's login. Neither set means Fairway runs open; a hash wins over a password. */
   authUser: string | null;
@@ -59,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     aiAssistantModel: env.AI_ASSISTANT_MODEL?.trim() || null,
     aiReviewModel: env.AI_REVIEW_MODEL?.trim() || null,
     aiReviewInterval: env.AI_REVIEW_INTERVAL?.trim() || null,
+    aiAssistantMaxTokens: env.AI_ASSISTANT_MAX_TOKENS?.trim() || null,
     webRoot: env.WEB_ROOT ?? "dist/web",
     authUser: env.AUTH_USER || null,
     authPassword: env.AUTH_PASSWORD || null,
