@@ -300,3 +300,21 @@ test("the tool test runs on the model chosen for the task and reports whether it
     await chat.close();
   }
 });
+
+test("the Assistant's answer limit is saved, shown, refused when out of range, and can be reset", async () => {
+  const r = await rig({ login: true });
+  try {
+    assert.deepEqual((await r.call("GET", "/api/settings/ai")).body.assistantMaxTokens, { value: 4000, default: 4000, overridden: false });
+    const saved = await r.call("PUT", "/api/settings/ai", { assistantMaxTokens: 16000 });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.body.assistantMaxTokens, { value: 16000, default: 4000, overridden: true });
+    const refused = await r.call("PUT", "/api/settings/ai", { assistantMaxTokens: 10 });
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /500 to 64000/);
+    assert.equal((await r.call("GET", "/api/settings/ai")).body.assistantMaxTokens.value, 16000, "a refused value changes nothing");
+    const reset = await r.call("PUT", "/api/settings/ai", { assistantMaxTokens: null });
+    assert.deepEqual(reset.body.assistantMaxTokens, { value: 4000, default: 4000, overridden: false });
+  } finally {
+    await r.cleanup();
+  }
+});

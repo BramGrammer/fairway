@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_AI_BASE_URL } from "../src/server/ai-endpoint.js";
-import { AiSettings } from "../src/server/ai-settings.js";
+import { AiSettings, DEFAULT_ASSISTANT_MAX_TOKENS, MAX_ASSISTANT_MAX_TOKENS, MIN_ASSISTANT_MAX_TOKENS, normalizeMaxTokens } from "../src/server/ai-settings.js";
 
 const ENV = { baseUrl: "https://llm.example.test/v1", apiKey: "sk-env-made-up" };
 const NONE = { baseUrl: null, apiKey: null };
@@ -20,6 +20,7 @@ test("without an environment the address is OpenRouter's and there is no key", (
     reviewModel: { value: null, default: null, overridden: false },
     reviewInterval: { value: "24h", default: "24h", overridden: false },
     assistantPrice: null,
+    assistantMaxTokens: { value: 4000, default: 4000, overridden: false },
     ready: { assistant: false, review: false },
   });
 });
@@ -145,4 +146,43 @@ test("the Assistant's prices are kept as two amounts, refused when unusable, and
   assert.deepEqual(s.view().assistantPrice, { input: 3, output: 15 });
   assert.deepEqual(await s.patch({ assistantPrice: null }), { ok: true });
   assert.equal(s.view().assistantPrice, null);
+});
+
+test("the Assistant's answer limit defaults to 4000, follows the environment, and an override can be reset", async () => {
+  const file = await fileIn();
+  assert.equal(DEFAULT_ASSISTANT_MAX_TOKENS, 4000);
+  assert.equal(new AiSettings(NONE).assistantMaxTokens(), 4000);
+  const s = new AiSettings({ ...NONE, assistantMaxTokens: " 12000 " }, file);
+  assert.equal(s.assistantMaxTokens(), 12000);
+  assert.deepEqual(s.view().assistantMaxTokens, { value: 12000, default: 12000, overridden: false });
+  assert.deepEqual(await s.patch({ assistantMaxTokens: 20000 }), { ok: true });
+  assert.deepEqual(s.view().assistantMaxTokens, { value: 20000, default: 12000, overridden: true });
+  const again = new AiSettings({ ...NONE, assistantMaxTokens: "12000" }, file);
+  await again.load();
+  assert.equal(again.assistantMaxTokens(), 20000, "kept across a restart");
+  assert.deepEqual(await s.patch({ assistantMaxTokens: "9000" }), { ok: true }, "digits are accepted too");
+  assert.equal(s.assistantMaxTokens(), 9000);
+  await s.patch({ assistantMaxTokens: null });
+  assert.equal(s.assistantMaxTokens(), 12000);
+});
+
+test("a limit outside the range or not a whole number is refused and changes nothing", async () => {
+  const s = new AiSettings(NONE, await fileIn());
+  for (const bad of [0, 499, MAX_ASSISTANT_MAX_TOKENS + 1, 1.5, -4000, "lots", "", "1e4", NaN, Infinity, true]) {
+    const result = await s.patch({ assistantMaxTokens: bad as never });
+    assert.equal(result.ok, false, String(bad));
+  }
+  assert.equal(s.assistantMaxTokens(), 4000);
+  assert.ok(normalizeMaxTokens(MIN_ASSISTANT_MAX_TOKENS) !== null && normalizeMaxTokens(MAX_ASSISTANT_MAX_TOKENS) !== null, "the ends of the range are allowed");
+  assert.equal(new AiSettings({ ...NONE, assistantMaxTokens: "nonsense" }).assistantMaxTokens(), 4000, "an unusable environment value counts as unset");
+  assert.equal(new AiSettings({ ...NONE, assistantMaxTokens: "10" }).assistantMaxTokens(), 4000);
+});
+
+test("a saved limit that is not usable is ignored on load", async () => {
+  const file = await fileIn();
+  await writeFile(file, JSON.stringify({ version: 1, assistantMaxTokens: 3 }));
+  const s = new AiSettings(NONE, file);
+  await s.load();
+  assert.equal(s.assistantMaxTokens(), 4000);
+  assert.equal(s.view().assistantMaxTokens.overridden, false);
 });

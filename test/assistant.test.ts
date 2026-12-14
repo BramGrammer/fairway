@@ -716,3 +716,26 @@ test("a lookup and an edit in one turn still give a Proposal", async () => {
     await endpoint.close();
   }
 });
+
+test("the answer limit of a turn is the one it is given, sent to the model and named when reached", async () => {
+  const endpoint = await fakeEndpoint([{ chunks: [{ choices: [{ delta: { content: "partial" } }] }, { choices: [{ delta: {}, finish_reason: "length" }] }, { choices: [], usage: { prompt_tokens: 10, completion_tokens: 12000 } }] }]);
+  try {
+    const events = await collect(runTurn({ ...deps(endpoint), maxOutputTokens: 12000 }, { text: CADDYFILE, messages: [{ role: "user", content: "long please" }] }));
+    assert.equal(endpoint.seen[0]!.body.max_tokens, 12000);
+    const limit = events.find((e) => e.type === "limit") as { message: string };
+    assert.match(limit.message, /limit of 12000 tokens/);
+    assert.match(limit.message, /Settings/);
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test("without a given limit a turn uses the default", async () => {
+  const endpoint = await fakeEndpoint([{ chunks: answer("ok") }]);
+  try {
+    await collect(runTurn(deps(endpoint), { text: CADDYFILE, messages: [{ role: "user", content: "hi" }] }));
+    assert.equal(endpoint.seen[0]!.body.max_tokens, 4000);
+  } finally {
+    await endpoint.close();
+  }
+});

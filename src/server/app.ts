@@ -51,7 +51,7 @@ export async function createApp(config: Config, onShutdown: Array<() => Promise<
   );
   await alertSettings.load();
   // The model endpoint follows the same rule: the environment's values, overridden by what the Owner saved.
-  const aiSettings = new AiSettings({ baseUrl: config.aiBaseUrl, apiKey: config.aiApiKey, assistantModel: config.aiAssistantModel, reviewModel: config.aiReviewModel, reviewInterval: config.aiReviewInterval }, join(config.dataDir, "ai-settings.json"));
+  const aiSettings = new AiSettings({ baseUrl: config.aiBaseUrl, apiKey: config.aiApiKey, assistantModel: config.aiAssistantModel, reviewModel: config.aiReviewModel, reviewInterval: config.aiReviewInterval, assistantMaxTokens: config.aiAssistantMaxTokens }, join(config.dataDir, "ai-settings.json"));
   await aiSettings.load();
   const events = new EventTracker({ file: join(config.dataDir, "events.json") });
   // Which hosts use which upstream, so an upstream's Alert can be left out when none of its hosts want one.
@@ -350,7 +350,7 @@ export async function createApp(config: Config, onShutdown: Array<() => Promise<
     if (!auth.enabled) return c.json({ ok: false, error: "Sign in is required to change the model endpoint. Set AUTH_USER and a password first." }, 403);
     const body = await c.req.json<AiPatch>().catch(() => null);
     if (!body || typeof body !== "object") return c.json({ ok: false, error: "Send a JSON object." }, 400);
-    const result = await aiSettings.patch({ baseUrl: body.baseUrl, apiKey: body.apiKey, assistantModel: body.assistantModel, reviewModel: body.reviewModel, reviewInterval: body.reviewInterval, assistantPrice: body.assistantPrice });
+    const result = await aiSettings.patch({ baseUrl: body.baseUrl, apiKey: body.apiKey, assistantModel: body.assistantModel, reviewModel: body.reviewModel, reviewInterval: body.reviewInterval, assistantPrice: body.assistantPrice, assistantMaxTokens: body.assistantMaxTokens });
     return result.ok ? c.json(aiView()) : c.json(result, 400);
   });
 
@@ -392,7 +392,7 @@ export async function createApp(config: Config, onShutdown: Array<() => Promise<
     const checked = checkTurnBody(await c.req.json().catch(() => null));
     if (!checked.ok) return c.json(checked, 400);
     const controller = new AbortController();
-    const deps = { endpoint: aiSettings.effective(), model, lookup: createLookup({ loadLive: liveLogConfig, logDir: config.logDir }), validate: async (text: string) => (await deployer.validate(text)).findings, signal: controller.signal };
+    const deps = { endpoint: aiSettings.effective(), model, maxOutputTokens: aiSettings.assistantMaxTokens(), lookup: createLookup({ loadLive: liveLogConfig, logDir: config.logDir }), validate: async (text: string) => (await deployer.validate(text)).findings, signal: controller.signal };
     const started = startConversationTurn(conversations, deps, checked.body);
     if (!started.ok) return c.json({ ok: false, error: started.error }, started.status);
     return streamSSE(c, async (stream) => {

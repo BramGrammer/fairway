@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ErrorLine, ResetButton } from "@/features/settings-shared"
 import { useAiModels, useAiSettings, useAiTest, useModelTest } from "@/hooks/use-ai-settings"
 import type { Outcome } from "@/hooks/use-alert-settings"
-import { AI_LOGIN_REQUIRED, apiKeyBody, baseUrlBody, describeBaseUrl, describeInterval, describeKey, INTERVAL_LABELS, REVIEW_INTERVALS, type ReviewInterval, describeModel, describePrice, filterModels, modelBody, MODEL_FIELD, priceBody, type AiPutBody, type AiSettingsView, type AiTask } from "@/lib/ai-settings"
+import { AI_LOGIN_REQUIRED, apiKeyBody, baseUrlBody, describeBaseUrl, describeInterval, describeKey, describeMaxTokens, INTERVAL_LABELS, maxTokensBody, REVIEW_INTERVALS, type ReviewInterval, describeModel, describePrice, filterModels, modelBody, MODEL_FIELD, priceBody, type AiPutBody, type AiSettingsView, type AiTask } from "@/lib/ai-settings"
 import { cn } from "@/lib/utils"
 
 type Save = (body: AiPutBody) => Promise<Outcome>
@@ -260,6 +260,40 @@ function PriceField({ view, canEdit, save }: { view: AiSettingsView["assistantPr
   )
 }
 
+/** The most tokens the Assistant may write in one answer. */
+function MaxTokensField({ view, canEdit, save }: { view: AiSettingsView["assistantMaxTokens"]; canEdit: boolean; save: Save }) {
+  const [text, setText] = useState(String(view.value))
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const run = async (body: AiPutBody) => {
+    setBusy(true)
+    const outcome = await save(body)
+    setBusy(false)
+    setError(outcome.ok ? null : outcome.error)
+  }
+  const commit = () => {
+    const parsed = maxTokensBody(text)
+    return parsed.ok ? run(parsed.body) : setError(parsed.error)
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor="ai-max-tokens">Assistant answer limit (tokens)</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input id="ai-max-tokens" inputMode="numeric" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void commit()} disabled={!canEdit} aria-invalid={error !== null} className="w-28 font-mono" />
+        <Button variant="outline" size="sm" onClick={commit} disabled={!canEdit || busy || text.trim() === String(view.value)}>
+          Save
+        </Button>
+        {view.overridden && canEdit && <ResetButton onClick={() => run({ assistantMaxTokens: null })} disabled={busy} />}
+        {view.overridden && <Badge variant="secondary">Changed</Badge>}
+      </div>
+      <ErrorLine message={error} />
+      <FieldDescription>{describeMaxTokens(view)}</FieldDescription>
+    </div>
+  )
+}
+
 /** How often a Review runs by itself. A choice from a short list, saved at once. */
 function IntervalField({ view, canEdit, save }: { view: AiSettingsView["reviewInterval"]; canEdit: boolean; save: Save }) {
   const [error, setError] = useState<string | null>(null)
@@ -353,6 +387,7 @@ export function AiSettingsPanel() {
         <KeyField key={`k-${String(view.apiKey.set)}-${view.apiKey.source}`} view={view.apiKey} canEdit={view.canEdit} save={save} onChanged={changed} />
         <TestButton key={testKey} />
         <ModelField key={`m-a-${view.assistantModel.value}-${testKey}`} task="assistant" view={view.assistantModel} models={models} canEdit={view.canEdit} save={save} />
+        <MaxTokensField key={`t-${view.assistantMaxTokens.value}`} view={view.assistantMaxTokens} canEdit={view.canEdit} save={save} />
         <PriceField key={`p-${view.assistantPrice?.input}-${view.assistantPrice?.output}`} view={view.assistantPrice} canEdit={view.canEdit} save={save} />
         <ModelField key={`m-r-${view.reviewModel.value}-${testKey}`} task="review" view={view.reviewModel} models={models} canEdit={view.canEdit} save={save} />
         <IntervalField key={`i-${view.reviewInterval.value}`} view={view.reviewInterval} canEdit={view.canEdit} save={save} />
