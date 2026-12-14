@@ -2,11 +2,13 @@
 
 /** Members shown before the rest are folded away. */
 export const PANEL_ROWS = 6
-export const PANEL_PAD = 8
-export const PANEL_HEADER_H = 24
+export const PANEL_PAD = 4
+export const PANEL_HEADER_H = 40
 /** Height of the "show more" and "show fewer" rows. */
 export const PANEL_ROW_H = 30
-export const PANEL_GAP = 4
+export const PANEL_GAP = 2
+/** Room between the header card and the first row, so the header's shadow does not fall on it. */
+export const PANEL_HEAD_GAP = 6
 
 /** The members to draw as rows, and those folded into the "more" row. A member that is selected is always drawn. */
 export function splitMembers(members: string[], keep: string | null, all = false): { shown: string[]; hidden: string[] } {
@@ -18,7 +20,7 @@ export function splitMembers(members: string[], keep: string | null, all = false
 
 /** Where each row's middle sits, measured from the top of the panel, and the panel's height. Rows may differ in height. */
 export function panelRows(heights: number[]): { centers: number[]; height: number } {
-  let y = 1 + PANEL_PAD + PANEL_HEADER_H + PANEL_GAP
+  let y = 1 + PANEL_PAD + PANEL_HEADER_H + PANEL_HEAD_GAP
   const centers = heights.map((h) => {
     const center = y + h / 2
     y += h + PANEL_GAP

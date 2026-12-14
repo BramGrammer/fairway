@@ -122,6 +122,8 @@ describe("HostCheck", () => {
     assert.equal(events.stateOf("host:b.test"), "ok");
     hosts = ["a.test"];
     await tick();
+    assert.equal(events.stateOf("host:b.test"), "ok", "kept for a while after it leaves the list");
+    await tick();
     assert.equal(events.stateOf("host:b.test"), null);
     assert.equal(events.stateOf("host:a.test"), "ok");
   });

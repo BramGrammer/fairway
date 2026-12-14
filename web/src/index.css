@@ -239,7 +239,7 @@
 /* The routes canvas: nodes are cards on a surface of a different tone, with an edge that stays visible in light and dark. */
 :root {
   --canvas: var(--background);
-  --node: var(--page);
+  --node: var(--card);
 }
 
 .dark {
@@ -251,6 +251,15 @@
 :root,
 .dark {
   --node-edge: color-mix(in oklab, var(--foreground) 16%, var(--node));
+}
+
+/* Every box is a card raised inside a lighter frame: the frame holds the lines' ends, the card the content. */
+:root,
+.dark {
+  --frame: color-mix(in oklab, var(--foreground) 3%, var(--canvas));
+  --frame-edge: color-mix(in oklab, var(--foreground) 11%, var(--canvas));
+  --raised:
+    0 0 0 1px var(--node-edge), 0 4px 6px -1px oklch(0 0 0 / 0.07), 0 2px 4px -2px oklch(0 0 0 / 0.07);
 }
 
 /* A group of nodes: two thin outlines peek out below, the farther one fading, so it reads as a stack. */

@@ -9,7 +9,7 @@ import type { HostStats, MetricsReply } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { codeSplit, estimateTraffic, type CodeClass } from "@/lib/traffic"
 
-const SPLIT_COLORS: Record<CodeClass, string> = {
+export const SPLIT_COLORS: Record<CodeClass, string> = {
   "2xx": "bg-success",
   "3xx": "bg-muted-foreground/60",
   "4xx": "bg-primary",
@@ -18,7 +18,7 @@ const SPLIT_COLORS: Record<CodeClass, string> = {
 
 const fmtCount = (n: number) => Math.round(n).toLocaleString()
 const fmtRate = (rate: number) => (rate >= 10 ? `${Math.round(rate)}/s` : rate >= 0.1 ? `${rate.toFixed(1)}/s` : rate > 0 ? "<0.1/s" : "idle")
-const fmtPercent = (share: number) => (share > 0 && share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`)
+export const fmtPercent = (share: number) => (share > 0 && share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`)
 
 const CHART_CONFIG = { requests: { label: "Requests", color: "var(--primary)" } } satisfies ChartConfig
 

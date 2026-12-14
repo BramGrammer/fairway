@@ -30,8 +30,8 @@ export function describeStep(chip: Chip): StepInfo {
   return isList ? { title, items: parts } : { title, items: [], note: source }
 }
 
-const BADGE_CHAR = 5.8
-const BADGE_PADDING = 14
+const BADGE_CHAR = 6.2
+const BADGE_PADDING = 18
 const BADGE_GAP = 4
 const MORE_WIDTH = 30
 
@@ -52,5 +52,5 @@ export function fitBadges(items: string[], available: number): { shown: string[]
 /** Nodes with a second row are taller than those with only a title. */
 export const stepHeight = (chip: Chip) => {
   const info = describeStep(chip)
-  return info.items.length > 0 || info.note ? 60 : 40
+  return info.items.length > 0 || info.note ? 76 : 48
 }

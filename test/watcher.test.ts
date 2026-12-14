@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EventTracker } from "../src/server/events.js";
+import { EventTracker, REMOVE_AFTER_MS } from "../src/server/events.js";
 import { parseUpstreamHealth, Watcher, type WatcherSource } from "../src/server/watcher.js";
 
 const T0 = Date.UTC(2026, 0, 1);
@@ -51,5 +51,7 @@ test("an upstream whose health check was removed stops being a Subject; unreadab
   assert.equal(events.stateOf("upstream:app:3000"), "ok");
   state.text = "";
   await watcher.tick(T0 + 10_000);
+  assert.equal(events.stateOf("upstream:app:3000"), "ok", "a reload leaves the gauges empty for a moment");
+  await watcher.tick(T0 + 10_000 + REMOVE_AFTER_MS);
   assert.equal(events.stateOf("upstream:app:3000"), null);
 });
