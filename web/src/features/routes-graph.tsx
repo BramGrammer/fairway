@@ -18,6 +18,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { GraphCanvas, type CanvasHandle } from "@/features/graph-canvas"
 import { useRouter } from "@/hooks/use-router"
+import { NodeStatsCard } from "@/features/node-stats-card"
 import { RouteDrawer } from "@/features/route-drawer"
 import { StepNode } from "@/features/step-node"
 import { TlsTab } from "@/features/tls-tab"
@@ -35,7 +36,8 @@ import { groupBadge, hostBadge } from "@/lib/tls-badges"
 import { upstreamHealth, worstHealth } from "@/lib/upstream-health"
 import type { Chip, Destination, HostStats, Site } from "@/lib/api"
 import { nodeKind, siteNodeId } from "@/lib/route-drawer"
-import { PANEL_ROWS, PANEL_ROW_H, panelRows, splitMembers } from "@/lib/group-panel"
+import { placeColumns, type PlaceBlock } from "@/lib/graph-place"
+import { PANEL_GAP, PANEL_HEAD_GAP, PANEL_HEADER_H, PANEL_PAD, PANEL_ROWS, PANEL_ROW_H, panelRows, splitMembers } from "@/lib/group-panel"
 import { securityOf } from "@/lib/tls-config"
 import { stepHeight } from "@/lib/middleware-node"
 import { orderLayers, type Layers, type Link, type Unit } from "@/lib/graph-order"
@@ -45,14 +47,18 @@ import { PRESSED } from "@/lib/toggle-styles"
 import { cn } from "@/lib/utils"
 
 const PAD = 16
-const SIDE_W = 240
+const SIDE_W = 272
 const STEP_W = 190
 const WP_H = 4
 const COL_GAP = 64
-const HOST_H = 52
-const GROUP_H = 68
-const DEST_H = 32
+const HOST_H = 58
+/** A collapsed group is just its header card in a frame, like the top of an open one. */
+const GROUP_H = 1 + PANEL_PAD + PANEL_HEADER_H + PANEL_PAD + 1
+const DEST_H = 46
 const MIN_GAP = 16
+/** Where lines into a box turn and merge, this far before the box. */
+const BUS = 24
+const ARROW = 6
 
 interface HostNode {
   id: string
@@ -127,7 +133,6 @@ interface Arranged {
 
 const isHostNode = (id: string) => id.startsWith("host:") || id.startsWith("host-group:")
 const isInternal = (site: Site) => site.hosts.some((host) => host.includes(".int."))
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 
 function uniqueChips(chips: Chip[]): Chip[] {
   const seen = new Set<string>()
@@ -414,20 +419,22 @@ function columnItems(groups: Group[], expanded: Set<string>, memberHeight: numbe
 
 const usedHeight = (heights: number[]) => heights.reduce((sum, h) => sum + h, 0) + MIN_GAP * (heights.length + 1)
 
-/** Spread a column's boxes over the full height so short columns sit centred between long ones. */
-function stack(heights: number[], total: number): number[] {
-  const gap = Math.max(MIN_GAP, (total - heights.reduce((sum, h) => sum + h, 0)) / (heights.length + 1))
-  let y = gap
-  return heights.map((height) => {
-    const top = y
-    y += height + gap
-    return top
-  })
-}
-
-const curve = (x1: number, y1: number, x2: number, y2: number) => {
-  const mid = (x1 + x2) / 2
-  return `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`
+/** A line that runs right, turns once just before the box with rounded corners, and runs right again into it. */
+const elbow = (x1: number, y1: number, x2: number, y2: number, edge: number) => {
+  const dy = y2 - y1
+  if (Math.abs(dy) < 1) return `M ${x1} ${y1} L ${x2} ${y2}`
+  // The turn sits at the same distance from the box edge whether the line ends at a box or a waypoint, so every line in a gap turns on one vertical.
+  const bus = Math.max(x1 + 8, edge - ARROW - BUS)
+  const r = Math.min(8, Math.abs(dy) / 2, bus - x1, x2 - bus)
+  const s = Math.sign(dy)
+  return [
+    `M ${x1} ${y1}`,
+    `L ${bus - r} ${y1}`,
+    `Q ${bus} ${y1} ${bus} ${y1 + s * r}`,
+    `L ${bus} ${y2 - s * r}`,
+    `Q ${bus} ${y2} ${bus + r} ${y2}`,
+    `L ${x2} ${y2}`,
+  ].join(" ")
 }
 
 interface Edge {
@@ -455,6 +462,8 @@ const fmtSpan = (ms: number) => {
 
 const fmtCount = (n: number) =>
   n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n))
+/** "2 aliases", or nothing for a site with one name. */
+const aliasText = (n: number) => (n > 0 ? `${n} ${n === 1 ? "alias" : "aliases"}` : undefined)
 const fmtRate = (rate: number) => (rate >= 10 ? `${Math.round(rate)}/s` : rate >= 0.1 ? `${rate.toFixed(1)}/s` : rate > 0 ? "<0.1/s" : "idle")
 
 /** One point per sample, joined by straight segments, so nothing is smoothed away; it stretches to the width it is given. */
@@ -487,69 +496,120 @@ function MetricLine({ text, history, small }: { text: ReactNode; history?: numbe
   )
 }
 
-/** A box that explains its numbers on hover when it has any. */
+/** A box that shows its traffic in a card on hover, when it has any. */
 function StatBox({
   stats,
   windowLabel,
+  title,
+  detail,
   children,
   ...props
-}: React.ComponentProps<"div"> & { stats: HostStats | null; windowLabel: string }) {
+}: React.ComponentProps<"div"> & { stats: HostStats | null; windowLabel: string; title: string; detail?: string }) {
   if (!stats || stats.requests === 0) return <div {...props}>{children}</div>
-  const { codes } = stats
   return (
     <Tooltip>
-      <TooltipTrigger render={<div {...props} />}>{children}</TooltipTrigger>
-      <TooltipContent className="flex flex-col gap-0.5">
-        <span>{stats.requests.toLocaleString()} requests in the last {windowLabel}</span>
-        <span>
-          2xx {fmtCount(codes["2xx"])} · 3xx {fmtCount(codes["3xx"])} · 4xx {fmtCount(codes["4xx"])} · 5xx {fmtCount(codes["5xx"])}
-        </span>
-        <span>
-          {fmtRate(stats.rate)} now · avg {Math.round(stats.avgMs)} ms
-          {stats.inFlight > 0 && ` · ${stats.inFlight} in flight`}
-        </span>
+      <TooltipTrigger delay={250} render={<div {...props} />}>
+        {children}
+      </TooltipTrigger>
+      <TooltipContent
+        arrow={false}
+        // To the side, over empty canvas: above or below it would cover the neighbouring rows and the lit-up lines.
+        side="left"
+        sideOffset={12}
+        className="block w-auto max-w-none rounded-xl border bg-popover p-0 text-popover-foreground shadow-lg"
+      >
+        <NodeStatsCard title={title} detail={detail} stats={stats} windowPhrase={windowLabel} />
       </TooltipContent>
     </Tooltip>
   )
 }
 
-/** Opens or closes a group; sits as a small dot on the bottom border of its node. */
-function ExpandDot({ label, onToggle }: { label: string; onToggle: () => void }) {
+/** Every box: a light frame around a raised card. Lines end at the frame. */
+const FRAME =
+  "absolute rounded-xl border border-(--frame-edge) bg-(--frame) p-1 outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring"
+const CARD = "h-full min-w-0 rounded-lg bg-(--node) shadow-(--raised)"
+const FOCUSED = "border-primary/70"
+/** A member of an open group: a flat row on the frame, divided from the one above by a hairline. */
+const ROW =
+  "relative flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 outline-none transition-[opacity,background-color] focus-visible:ring-2 focus-visible:ring-ring"
+/** Hovering or selecting a row is what tints it; nothing else paints its background. */
+const FOCUSED_ROW = "bg-primary/10"
+const FAILING_ROW = "bg-destructive/10"
+
+/** The hairline between two rows: inset, and in the gap between them, so a row's background never covers it. */
+function RowRule() {
+  return <span aria-hidden className="pointer-events-none absolute inset-x-2.5 -top-px h-px bg-(--frame-edge)" />
+}
+
+/** The top of a group, open or not: its name and size, its numbers, and a chevron to open or close it. */
+function GroupHeader({
+  label,
+  count,
+  meta,
+  mono,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string
+  count: number
+  meta?: string
+  mono?: boolean
+  open?: boolean
+  onToggle: () => void
+  children?: ReactNode
+}) {
+  const Chevron = open ? ChevronUpIcon : ChevronDownIcon
   return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={(event) => {
-        event.stopPropagation()
-        onToggle()
-      }}
-      className="absolute -bottom-2 left-1/2 z-10 flex size-4 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-(--node-edge) bg-(--node) text-muted-foreground shadow-xs outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+    <div
+      className={cn("flex shrink-0 items-center gap-2 rounded-lg bg-(--node) pr-1.5 pl-3 shadow-(--raised)", open && "cursor-pointer")}
+      style={{ height: PANEL_HEADER_H, marginBottom: open ? PANEL_HEAD_GAP - PANEL_GAP : 0 }}
+      onClick={
+        open
+          ? (event) => {
+              event.stopPropagation()
+              onToggle()
+            }
+          : undefined
+      }
     >
-      <ChevronDownIcon className="size-2.5" />
-    </button>
+      <span className={cn("min-w-0 truncate text-sm font-medium", mono && "font-mono text-[13px]")}>{label}</span>
+      <span className="flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+        {count}
+      </span>
+      {children}
+      <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">{meta}</span>
+      <button
+        type="button"
+        aria-label={`${open ? "Close" : "Open"} ${label}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          onToggle()
+        }}
+        className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Chevron className="size-4" />
+      </button>
+    </div>
   )
 }
 
-/** Half-dots on the sides of a node where its lines attach; only the outer half shows. */
-function Ports({ left, right, active, top }: { left?: boolean; right?: boolean; active?: boolean; top?: number }) {
-  const tone = active ? "bg-primary" : "bg-(--node-edge)"
+/** The row that unfolds the rest of a long group, or folds it back. */
+function MoreRow({ more, divided, onClick }: { more?: number; divided: boolean; onClick: () => void }) {
   return (
-    <>
-      {left && (
-        <span
-          aria-hidden
-          className={cn("absolute right-[calc(100%+1px)] h-2.5 w-[5px] -translate-y-1/2 rounded-l-full transition-colors", top === undefined && "top-1/2", tone)}
-          style={top === undefined ? undefined : { top }}
-        />
-      )}
-      {right && (
-        <span
-          aria-hidden
-          className={cn("absolute left-[calc(100%+1px)] h-2.5 w-[5px] -translate-y-1/2 rounded-r-full transition-colors", top === undefined && "top-1/2", tone)}
-          style={top === undefined ? undefined : { top }}
-        />
-      )}
-    </>
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation()
+        onClick()
+      }}
+      className="relative flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md text-xs text-muted-foreground outline-none hover:bg-foreground/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      style={{ height: PANEL_ROW_H }}
+    >
+      {divided && <RowRule />}
+      {more !== undefined ? <ChevronDownIcon className="size-3" /> : <ChevronUpIcon className="size-3" />}
+      {more !== undefined ? `Show ${more} more` : "Show fewer"}
+    </button>
   )
 }
 
@@ -566,7 +626,8 @@ const FAILING = "border-destructive/50 bg-destructive/10"
 /** Lines are solid, so overlaps and joints don't show; this is the grey a faded line would have had over the background. */
 const quiet = (percent: number) => `color-mix(in oklab, var(--muted-foreground) ${percent}%, var(--canvas))`
 
-const edgeWidth = (count: number) => clamp(1.25 + Math.sqrt(count) * 1.1, 1.25, 9)
+/** Every line has the same width; the numbers are in its tooltip and on the boxes. */
+const LINE_W = 2
 
 export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: string }) {
   const raw = useMemo(() => buildRaw(sites), [sites])
@@ -735,23 +796,23 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
       x += w + COL_GAP
     }
 
-    const tops = heights.map((column) => stack(column, total))
-    const y = new Map<string, number>()
+    // Each column's boxes, top to bottom. A group panel is one block with a node for each of its rows.
+    const blocksOf = (items: Item[]): PlaceBlock[] =>
+      items.map((item) => ({
+        id: item.id,
+        height: item.height,
+        nodes:
+          item.kind === "panel"
+            ? item.rows.map((row, r) => ({ id: row.id, offset: item.centers[r] }))
+            : [{ id: item.id, offset: item.height / 2 }],
+      }))
+    const columns = [
+      blocksOf(hostItems),
+      ...middle.map((items) => blocksOf(items.map((item) => ({ kind: "member", id: item.id, height: item.height })))),
+      blocksOf(destItems),
+    ]
     const col = new Map<string, number>()
-    const place = (items: Item[], itemTops: number[], column: number) =>
-      items.forEach((item, i) => {
-        if (item.kind === "panel") {
-          item.rows.forEach((row, r) => (y.set(row.id, itemTops[i] + item.centers[r]), col.set(row.id, column)))
-        } else {
-          y.set(item.id, itemTops[i] + item.height / 2)
-          col.set(item.id, column)
-        }
-      })
-    place(hostItems, tops[0], 0)
-    middle.forEach((items, k) =>
-      items.forEach((item, i) => (y.set(item.id, tops[k + 1][i] + item.height / 2), col.set(item.id, k + 1))),
-    )
-    place(destItems, tops[last], last)
+    columns.forEach((blocks, column) => blocks.forEach((block) => block.nodes.forEach((node) => col.set(node.id, column))))
 
     // A line that skips a column runs straight through it, at the height of its waypoint.
     const columnOf = (id: string) => col.get(id) ?? 0
@@ -760,7 +821,7 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
 
     const resolved = shownPaths.map((path) => ({ path, chain: resolveChain(view.chains.get(path) ?? []) }))
 
-    // Pull the middle columns towards what they connect to, so lines run straight instead of stepping between columns.
+    // Each box wants to be level with what it connects to, so lines run straight instead of stepping between columns.
     const neighbours = new Map<string, Set<string>>()
     const touch = (a: string, b: string) => neighbours.set(a, (neighbours.get(a) ?? new Set()).add(b))
     for (const { chain } of resolved) {
@@ -785,36 +846,25 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
       anchors.set(waypoint, [...ends])
       return [...ends]
     }
-    const average = (ids: string[], fallback: number) => {
-      const ys = ids.flatMap((id) => (y.has(id) ? [y.get(id) as number] : []))
-      return ys.length ? ys.reduce((sum, v) => sum + v, 0) / ys.length : fallback
+    const pulls = new Map<string, string[]>()
+    for (const [id, near] of neighbours) {
+      pulls.set(
+        id,
+        id.startsWith("wp:")
+          ? anchorsOf(id)
+          : // A line that passes a waypoint is really a line to the far end of it, on the other side of this box.
+            near.size === 0
+            ? []
+            : [...near].flatMap((next) => (next.startsWith("wp:") ? anchorsOf(next).filter((end) => columnOf(end) !== columnOf(id)) : [next])),
+      )
     }
-    for (let pass = 0; pass < 12; pass++) {
-      for (const items of middle) {
-        const pos = items.map((item) =>
-          average(item.wp ? anchorsOf(item.id) : [...(neighbours.get(item.id) ?? [])], y.get(item.id) ?? 0),
-        )
-        const apart = (a: number, b: number) => (items[a].height + items[b].height) / 2 + MIN_GAP
-        const settle = (forward: boolean) => {
-          const order = items.map((_, i) => i)
-          if (!forward) order.reverse()
-          order.forEach((i, n) => {
-            if (n === 0) {
-              pos[i] = forward
-                ? Math.max(pos[i], items[i].height / 2 + MIN_GAP)
-                : Math.min(pos[i], total - items[i].height / 2 - MIN_GAP)
-            } else {
-              const before = order[n - 1]
-              pos[i] = forward ? Math.max(pos[i], pos[before] + apart(before, i)) : Math.min(pos[i], pos[before] - apart(before, i))
-            }
-          })
-        }
-        settle(true)
-        settle(false)
-        settle(true)
-        items.forEach((item, i) => y.set(item.id, pos[i]))
-      }
-    }
+
+    const placed = placeColumns(columns, pulls, total, MIN_GAP)
+    const tops = columns.map((blocks) => blocks.map((block) => placed.get(block.id) ?? 0))
+    const y = new Map<string, number>()
+    columns.forEach((blocks, column) =>
+      blocks.forEach((block, i) => block.nodes.forEach((node) => y.set(node.id, tops[column][i] + node.offset))),
+    )
 
     const edgeMap = new Map<string, Edge>()
     for (const { path, chain } of resolved) {
@@ -828,9 +878,11 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
           existing.count += weight
           continue
         }
+        // A line into a box stops short of it, where its arrowhead begins.
+        const into = to.startsWith("wp:") ? 0 : ARROW
         const start: [number, number] = [rightOf(from), y.get(from) ?? 0]
-        const end: [number, number] = [leftOf(to), y.get(to) ?? 0]
-        edgeMap.set(key, { key, from, to, count: weight, d: curve(...start, ...end) })
+        const end: [number, number] = [leftOf(to) - into, y.get(to) ?? 0]
+        edgeMap.set(key, { key, from, to, count: weight, d: elbow(...start, ...end, leftOf(to)) })
       }
       // A waypoint's own stretch is drawn once, however many lines leave it.
       for (const id of chain.filter((node) => node.startsWith("wp:"))) {
@@ -855,16 +907,18 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
       destItems,
       middle,
       hostTops: tops[0],
-      midTops: middle.map((items) => items.map((item) => (y.get(item.id) ?? 0) - item.height / 2)),
+      midTops: tops.slice(1, -1),
       destTops: tops[last],
       edges: [...edgeMap.values()],
-      maxWeight: Math.max(...[...edgeMap.values()].map((edge) => edge.count), 1),
+      // Lines into the same box merge before it, so each box gets one arrowhead however many lines arrive.
+      arrows: [...new Map(
+        [...edgeMap.values()]
+          .filter((edge) => !edge.to.startsWith("wp:") && !edge.key.startsWith("run:"))
+          .map((edge) => [edge.to, { to: edge.to, x: leftOf(edge.to), y: y.get(edge.to) ?? 0 }] as const),
+      ).values()],
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, expanded, shownPaths, flow, folded, pinned, showAll, hostRowH, destRowH])
-
-  const lineWidth = (edge: Edge) =>
-    byTraffic ? 1.25 + 8 * Math.sqrt(edge.count / layout.maxWeight) : edgeWidth(edge.count)
 
   // Everything on a path through the focused box lights up; the rest recedes.
   const lit = useMemo(() => {
@@ -971,9 +1025,8 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
   const drawerRate = live ? (estimateTraffic(drawerParts)?.stats.rate ?? 0) : null
 
   const cols = layout.colX
-  const rowClass =
-    "relative flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--node-edge) bg-(--node) px-2.5 outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring"
-  const base_ring = "absolute rounded-xl border border-(--node-edge) transition-opacity outline-none focus-visible:ring-2 focus-visible:ring-ring"
+  /** A group header's number: its requests; the rate and status codes are in its tooltip. */
+  const statsLine = (stats: HostStats | null) => (stats && stats.requests > 0 ? `${fmtCount(stats.requests)} req` : "")
 
   return (
     <div className="flex h-full flex-col">
@@ -1089,9 +1142,10 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
                         key={edge.key}
                         d={edge.d}
                         fill="none"
+                        strokeLinejoin="round"
                         className="transition-[stroke]"
                         style={{ stroke: on ? "var(--primary)" : quiet(lit ? 12 : 42) }}
-                        strokeWidth={lineWidth(edge)}
+                        strokeWidth={LINE_W}
                       >
                         <title>
                           {byTraffic
@@ -1103,86 +1157,88 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
                       </path>
                     )
                   })}
+                  {layout.arrows.map((arrow) => {
+                    const into = layout.edges.filter((edge) => edge.to === arrow.to)
+                    const on = lit !== null && into.some((edge) => lit.edges.has(edge.key))
+                    return (
+                      <path
+                        key={`arrow:${arrow.to}`}
+                        d={`M ${arrow.x - ARROW} ${arrow.y - 4} L ${arrow.x} ${arrow.y} L ${arrow.x - ARROW} ${arrow.y + 4} Z`}
+                        className="transition-[fill]"
+                        style={{ fill: on ? "var(--primary)" : quiet(lit ? 12 : 42) }}
+                      />
+                    )
+                  })}
                 </svg>
 
                 {layout.hostItems.map((item, i) => {
                   const style = { left: cols[0] - PAD, width: layout.widths[0], top: layout.hostTops[i], height: item.height }
                   if (item.kind === "panel") {
+                    const stats = groupStats(item.group)
                     return (
                       <div
                         key={item.id}
-                        className="absolute flex flex-col gap-1 rounded-2xl border border-(--node-edge) bg-foreground/[0.03] p-2"
-                        style={style}
+                        className={cn(FRAME, "flex flex-col", dimmed(item.group.members) && "opacity-30")}
+                        style={{ ...style, gap: PANEL_GAP }}
                       >
-                        <button
-                          type="button"
-                          aria-label={`Close ${item.group.label}`}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            toggleGroup(item.group.id)
-                          }}
-                          className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        <GroupHeader
+                          label={item.group.label}
+                          count={item.group.members.length}
+                          meta={statsLine(stats)}
+                          open
+                          onToggle={() => toggleGroup(item.group.id)}
                         >
-                          <span className="truncate text-[13px] font-semibold">{item.group.label}</span>
-                          <span className="shrink-0 text-xs text-muted-foreground">· {item.group.members.length}</span>
-                          <ChevronUpIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
-                        </button>
-                        {item.rows.map((row) => {
+                          <TlsBadge badge={groupBadge(item.group.members.map(siteHosts), tlsStatus)} />
+                        </GroupHeader>
+                        {item.rows.map((row, r) => {
                           if (row.more !== undefined || row.fewer) {
                             return (
-                              <button
-                                key={row.id}
-                                type="button"
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  setAllShown(item.group.id, row.more !== undefined)
-                                }}
-                                className="flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border border-dashed border-(--node-edge) text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                                style={{ height: PANEL_ROW_H }}
-                              >
-                                {row.more !== undefined ? <ChevronDownIcon className="size-3" /> : <ChevronUpIcon className="size-3" />}
-                                {row.more !== undefined ? `Show ${row.more} more` : "Show fewer"}
-                              </button>
+                              <MoreRow key={row.id} more={row.more} divided={r > 0} onClick={() => setAllShown(item.group.id, row.more !== undefined)} />
                             )
                           }
-                        const node = raw.hosts.get(row.id)
-                        if (!node) return null
-                        const stats = hostStats.get(row.id) ?? null
-                        const others = node.site.hosts.length - 1
-                        return (
-                          <StatBox
-                            stats={stats}
-                            windowLabel={win.phrase}
-                            key={row.id}
-                            {...nodeProps(row.id)}
-                            className={cn(rowClass, failing(stats) && FAILING, focus === row.id && "border-primary", dimmed([row.id]) && "opacity-30")}
-                            style={{ height: row.height }}
-                          >
-                            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate text-xs font-medium">{hostLabel(node.site.hosts[0] ?? "*")}</span>
-                                {others > 0 && <span className="shrink-0 text-[10px] text-muted-foreground">+{others}</span>}
-                                <TlsBadge badge={hostBadge(node.site.hosts, tlsStatus)} />
-                                <TlsLock security={securityOf(node.site.hosts, tlsStates)} />
-                              </div>
-                              {live !== null && (
-                                <MetricLine
-                                  small
-                                  text={
-                                    stats && stats.requests > 0
-                                      ? `${fmtCount(stats.requests)} req${stats.rate > 0 ? ` · ${fmtRate(stats.rate)}` : ""}`
-                                      : "No traffic yet"
-                                  }
-                                  history={stats?.history}
-                                />
+                          const node = raw.hosts.get(row.id)
+                          if (!node) return null
+                          const stats = hostStats.get(row.id) ?? null
+                          const others = node.site.hosts.length - 1
+                          return (
+                            <StatBox
+                              stats={stats}
+                              windowLabel={win.phrase}
+                              title={hostLabel(node.site.hosts[0] ?? "*")}
+                              detail={aliasText(others)}
+                              key={row.id}
+                              {...nodeProps(row.id)}
+                              className={cn(
+                                ROW,
+                                failing(stats) && FAILING_ROW,
+                                focus === row.id && FOCUSED_ROW,
+                                dimmed([row.id]) && "opacity-30",
                               )}
-                            </div>
-                          </StatBox>
-                        )
+                              style={{ height: row.height }}
+                            >
+                              {r > 0 && <RowRule />}
+                              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-xs font-medium">{hostLabel(node.site.hosts[0] ?? "*")}</span>
+                                  {others > 0 && <span className="shrink-0 text-[10px] text-muted-foreground">+{others}</span>}
+                                  <TlsBadge badge={hostBadge(node.site.hosts, tlsStatus)} />
+                                  <TlsLock security={securityOf(node.site.hosts, tlsStates)} />
+                                </div>
+                                {live !== null && (
+                                  <MetricLine
+                                    small
+                                    text={
+                                      stats && stats.requests > 0
+                                        ? `${fmtCount(stats.requests)} req${stats.rate > 0 ? ` · ${fmtRate(stats.rate)}` : ""}`
+                                        : "No traffic yet"
+                                    }
+                                    history={stats?.history}
+                                  />
+                                )}
+                              </div>
+                            </StatBox>
+                          )
                         })}
-                        {item.rows.map((row, r) => row.fewer ? null : (
-                          <Ports key={row.id} right top={item.centers[r]} active={lit !== null && !dimmed([row.id])} />
-                        ))}
                       </div>
                     )
                   }
@@ -1192,35 +1248,27 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
                       <StatBox
                         stats={stats}
                         windowLabel={win.phrase}
+                        title={item.group.label}
+                        detail={`${item.group.members.length} sites`}
                         key={item.id}
                         {...nodeProps(item.id)}
                         className={cn(
-                          base_ring,
-                          "flex cursor-pointer flex-col justify-center gap-0.5 rounded-2xl bg-(--node) px-3 shadow-(--stack)",
+                          FRAME,
+                          "cursor-pointer",
                           item.group.members.some((id) => failing(hostStats.get(id) ?? null)) && FAILING,
-                          focus === item.id && "border-primary",
+                          focus === item.id && FOCUSED,
                           dimmed(item.group.members) && "opacity-30",
                         )}
                         style={style}
                       >
-                        <Ports right active={lit !== null && !dimmed(item.group.members)} />
-                      <div className="flex min-w-0 flex-col gap-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-sm font-medium">{item.group.label}</span>
-                            <TlsBadge badge={groupBadge(item.group.members.map(siteHosts), tlsStatus)} />
-                          </div>
-                          <MetricLine
-                            text={[
-                              `${item.group.members.length} sites`,
-                              stats && stats.requests > 0 && `${fmtCount(stats.requests)} req`,
-                              stats && stats.rate > 0 && fmtRate(stats.rate),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                            history={stats?.history}
-                          />
-                        </div>
-                        <ExpandDot label={`Open ${item.group.label}`} onToggle={() => toggleGroup(item.group.id)} />
+                        <GroupHeader
+                          label={item.group.label}
+                          count={item.group.members.length}
+                          meta={statsLine(stats)}
+                          onToggle={() => toggleGroup(item.group.id)}
+                        >
+                          <TlsBadge badge={groupBadge(item.group.members.map(siteHosts), tlsStatus)} />
+                        </GroupHeader>
                       </StatBox>
                     )
                   }
@@ -1240,19 +1288,14 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
                     <StatBox
                       stats={stats}
                       windowLabel={win.phrase}
+                      title={hostLabel(primary)}
+                      detail={aliasText(others.length)}
                       key={item.id}
                       {...nodeProps(item.id)}
-                      className={cn(
-                        base_ring,
-                        "flex cursor-pointer flex-col justify-center gap-0.5 bg-(--node) px-3 shadow-xs",
-                        failing(stats) && FAILING,
-                        focus === item.id && "border-primary",
-                        dimmed([item.id]) && "opacity-30",
-                      )}
+                      className={cn(FRAME, "cursor-pointer", failing(stats) && FAILING, focus === item.id && FOCUSED, dimmed([item.id]) && "opacity-30")}
                       style={style}
                     >
-                      <Ports right active={lit !== null && !dimmed([item.id])} />
-                      <div className="flex min-w-0 flex-col gap-1">
+                      <div className={cn(CARD, "flex flex-col justify-center gap-1 px-3")}>
                         <div className="flex items-center gap-1.5">
                           <span className="truncate text-sm font-medium">{hostLabel(primary)}</span>
                           <TlsBadge badge={hostBadge(node.site.hosts, tlsStatus)} />
@@ -1272,20 +1315,16 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
                       <div
                         key={item.id}
                         {...nodeProps(item.id)}
-                        className={cn(
-                          base_ring,
-                          "flex cursor-pointer flex-col justify-center bg-(--node) px-3 shadow-xs",
-                          focus === item.id && "border-primary",
-                          dimmed([item.id]) && "opacity-30",
-                        )}
+                        className={cn(FRAME, "cursor-pointer", focus === item.id && FOCUSED, dimmed([item.id]) && "opacity-30")}
                         style={{ left: cols[k + 1] - PAD, width: layout.widths[k + 1], top: layout.midTops[k][i], height: item.height }}
                       >
-                        <Ports left right active={lit !== null && !dimmed([item.id])} />
-                        <StepNode
-                          chip={chip ?? { label: item.id }}
-                          available={layout.widths[k + 1] - 24}
-                          meta={byTraffic ? fmtCount(flow.steps.get(item.id) ?? 0) : undefined}
-                        />
+                        <div className={CARD}>
+                          <StepNode
+                            chip={chip ?? { label: item.id }}
+                            available={layout.widths[k + 1] - 34}
+                            meta={byTraffic ? fmtCount(flow.steps.get(item.id) ?? 0) : undefined}
+                          />
+                        </div>
                       </div>
                     )
                   }),
@@ -1293,72 +1332,59 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
 
                 {layout.destItems.map((item, i) => {
                   const style = { left: cols[layout.last] - PAD, width: layout.widths[layout.last], top: layout.destTops[i], height: item.height }
+                  const groupMeta = (group: Group) =>
+                    byTraffic ? `${fmtCount(group.members.reduce((sum, id) => sum + (flow.dests.get(id) ?? 0), 0))} req` : ""
                   if (item.kind === "panel") {
                     return (
                       <div
                         key={item.id}
-                        className="absolute flex flex-col gap-1 rounded-2xl border border-(--node-edge) bg-foreground/[0.03] p-2"
-                        style={style}
+                        className={cn(FRAME, "flex flex-col", dimmed(item.group.members) && "opacity-30")}
+                        style={{ ...style, gap: PANEL_GAP }}
                       >
-                        <button
-                          type="button"
-                          aria-label={`Close ${item.group.label}`}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            toggleGroup(item.group.id)
-                          }}
-                          className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        <GroupHeader
+                          label={item.group.label}
+                          count={item.group.members.length}
+                          meta={groupMeta(item.group)}
+                          mono
+                          open
+                          onToggle={() => toggleGroup(item.group.id)}
                         >
-                          <span className="truncate text-[13px] font-semibold font-mono">{item.group.label}</span>
-                          
-                          <span className="shrink-0 text-xs text-muted-foreground">· {item.group.members.length}</span>
-                          <ChevronUpIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
-                        </button>
-                        {item.rows.map((row) => {
+                          <HealthDot
+                            health={worstHealth(item.group.members.map(destHealth))}
+                            title="Worst state of the upstreams in this group"
+                          />
+                        </GroupHeader>
+                        {item.rows.map((row, r) => {
                           if (row.more !== undefined || row.fewer) {
                             return (
-                              <button
-                                key={row.id}
-                                type="button"
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  setAllShown(item.group.id, row.more !== undefined)
-                                }}
-                                className="flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border border-dashed border-(--node-edge) text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                                style={{ height: PANEL_ROW_H }}
-                              >
-                                {row.more !== undefined ? <ChevronDownIcon className="size-3" /> : <ChevronUpIcon className="size-3" />}
-                                {row.more !== undefined ? `Show ${row.more} more` : "Show fewer"}
-                              </button>
+                              <MoreRow key={row.id} more={row.more} divided={r > 0} onClick={() => setAllShown(item.group.id, row.more !== undefined)} />
                             )
                           }
-                        const node = raw.dests.get(row.id)
-                        if (!node) return null
-                        const Icon = DEST_ICONS[node.dest.kind]
-                        const label = node.dest.kind === "proxy" ? (node.dest.upstreams?.[0] ?? "") : node.dest.summary
-                        return (
-                          <div
-                            key={row.id}
-                            {...nodeProps(row.id)}
-                            className={cn(rowClass, focus === row.id && "border-primary", dimmed([row.id]) && "opacity-30")}
-                            style={{ height: row.height }}
-                          >
-                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                              <div className="flex items-center gap-1.5">
-                                <span className={cn("truncate text-xs", node.dest.kind === "proxy" && "font-mono text-[11px]")}>{label}</span>
-                                <HealthDot health={destHealth(row.id)?.health ?? null} />
+                          const node = raw.dests.get(row.id)
+                          if (!node) return null
+                          const Icon = DEST_ICONS[node.dest.kind]
+                          const label = node.dest.kind === "proxy" ? (node.dest.upstreams?.[0] ?? "") : node.dest.summary
+                          return (
+                            <div
+                              key={row.id}
+                              {...nodeProps(row.id)}
+                              className={cn(ROW, focus === row.id && FOCUSED_ROW, dimmed([row.id]) && "opacity-30")}
+                              style={{ height: row.height }}
+                            >
+                              {r > 0 && <RowRule />}
+                              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <span className={cn("truncate text-xs", node.dest.kind === "proxy" && "font-mono text-[11px]")}>{label}</span>
+                                  <HealthDot health={destHealth(row.id)?.health ?? null} />
+                                </div>
+                                {byTraffic && (
+                                  <span className="truncate text-[10px] text-muted-foreground">{fmtCount(flow.dests.get(row.id) ?? 0)} req</span>
+                                )}
                               </div>
-                              {byTraffic && (
-                                <span className="truncate text-[10px] text-muted-foreground">{fmtCount(flow.dests.get(row.id) ?? 0)} req</span>
-                              )}
                             </div>
-                          </div>
-                        )
+                          )
                         })}
-                        {item.rows.map((row, r) => row.fewer ? null : (
-                          <Ports key={row.id} left top={item.centers[r]} active={lit !== null && !dimmed([row.id])} />
-                        ))}
                       </div>
                     )
                   }
@@ -1367,31 +1393,21 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
                       <div
                         key={item.id}
                         {...nodeProps(item.id)}
-                        className={cn(
-                          base_ring,
-                          "flex cursor-pointer flex-col justify-center gap-0.5 rounded-2xl bg-(--node) px-3 shadow-(--stack)",
-                          focus === item.id && "border-primary",
-                          dimmed(item.group.members) && "opacity-30",
-                        )}
+                        className={cn(FRAME, "cursor-pointer", focus === item.id && FOCUSED, dimmed(item.group.members) && "opacity-30")}
                         style={style}
                       >
-                        <Ports left active={lit !== null && !dimmed(item.group.members)} />
-                        <div className="flex min-w-0 flex-col gap-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate font-mono text-sm font-medium">{item.group.label}</span>
-                            <HealthDot
-                              className="ml-auto"
-                              health={worstHealth(item.group.members.map(destHealth))}
-                              title="Worst state of the upstreams in this group"
-                            />
-                          </div>
-                          <span className="truncate text-xs text-muted-foreground">
-                            {item.group.members.length} destinations
-                            {byTraffic &&
-                              ` · ${fmtCount(item.group.members.reduce((sum, id) => sum + (flow.dests.get(id) ?? 0), 0))} req`}
-                          </span>
-                        </div>
-                        <ExpandDot label={`Open ${item.group.label}`} onToggle={() => toggleGroup(item.group.id)} />
+                        <GroupHeader
+                          label={item.group.label}
+                          count={item.group.members.length}
+                          meta={groupMeta(item.group)}
+                          mono
+                          onToggle={() => toggleGroup(item.group.id)}
+                        >
+                          <HealthDot
+                            health={worstHealth(item.group.members.map(destHealth))}
+                            title="Worst state of the upstreams in this group"
+                          />
+                        </GroupHeader>
                       </div>
                     )
                   }
@@ -1403,25 +1419,21 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
                     <div
                       key={item.id}
                       {...nodeProps(item.id)}
-                      className={cn(
-                        base_ring,
-                        "flex cursor-pointer items-center gap-2 bg-(--node) px-3 shadow-xs",
-                        focus === item.id && "border-primary",
-                        dimmed([item.id]) && "opacity-30",
-                      )}
+                      className={cn(FRAME, "cursor-pointer", focus === item.id && FOCUSED, dimmed([item.id]) && "opacity-30")}
                       style={style}
                     >
-                      <Ports left active={lit !== null && !dimmed([item.id])} />
-                      <Icon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className={cn("truncate text-sm", node.dest.kind === "proxy" && "font-mono text-xs")}>
-                        {label}
-                      </span>
-                      <HealthDot health={destHealth(item.id)?.health ?? null} />
-                      {byTraffic && (
-                        <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                          {fmtCount(flow.dests.get(item.id) ?? 0)} req
-                        </span>
-                      )}
+                      <div className={cn(CARD, "flex items-center gap-2 px-3")}>
+                        <Icon className="size-4 shrink-0 text-muted-foreground" />
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className={cn("truncate text-sm", node.dest.kind === "proxy" && "font-mono text-xs")}>{label}</span>
+                            <HealthDot health={destHealth(item.id)?.health ?? null} />
+                          </div>
+                          {byTraffic && (
+                            <span className="truncate text-xs text-muted-foreground">{fmtCount(flow.dests.get(item.id) ?? 0)} req</span>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )
                 })}

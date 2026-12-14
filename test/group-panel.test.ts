@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PANEL_ROWS, panelRows, splitMembers } from "../web/src/lib/group-panel.js";
+import { PANEL_GAP, PANEL_ROWS, panelRows, splitMembers } from "../web/src/lib/group-panel.js";
 
 const members = (n: number) => Array.from({ length: n }, (_, i) => `m${i}`);
 
@@ -46,6 +46,6 @@ describe("panelRows", () => {
 
   it("lets rows differ in height", () => {
     const { centers } = panelRows([42, 30]);
-    assert.equal(centers[1] - centers[0], 42 / 2 + 4 + 30 / 2);
+    assert.equal(centers[1] - centers[0], 42 / 2 + PANEL_GAP + 30 / 2);
   });
 });
