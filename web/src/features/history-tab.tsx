@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
-import { FileClockIcon, HistoryIcon, Undo2Icon, FilePenLineIcon } from "lucide-react"
+import { ArrowLeftIcon, FileClockIcon, HistoryIcon, Undo2Icon, FilePenLineIcon } from "lucide-react"
 
 import { ConflictDialog } from "@/components/conflict-dialog"
 import { TopBar } from "@/components/top-bar"
+import { ToolbarMenu } from "@/components/toolbar-mobile"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { DiffDialog } from "@/components/diff-dialog"
 import { DiffView } from "@/components/diff-view"
 import { Badge } from "@/components/ui/badge"
@@ -31,6 +33,7 @@ import {
   type RevisionId,
   type RevisionMeta,
 } from "@/lib/api"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useRouter } from "@/hooks/use-router"
 import { cn } from "@/lib/utils"
 
@@ -73,6 +76,7 @@ export function HistoryTab({ dirty, onLoadIntoEditor, onRolledBack }: HistoryTab
   const [entries, setEntries] = useState<Entry[] | null>(null)
   const { params, openPanel, replaceParams, closePanel } = useRouter()
   const revision = params.revision
+  const isMobile = useIsMobile()
   const [loaded, setLoaded] = useState<{ entry: Entry; text: string } | null>(null)
   // Only a revision that the URL names is shown; the URL is the source of truth.
   const selected = loaded && String(loaded.entry.id) === revision ? loaded : null
@@ -158,10 +162,8 @@ export function HistoryTab({ dirty, onLoadIntoEditor, onRolledBack }: HistoryTab
     )
   }
 
-  return (
+  const list = (
     <>
-    <ResizablePanelGroup orientation="horizontal" className="h-full">
-      <ResizablePanel defaultSize="28%" minSize="20%" maxSize="45%" className="bg-card">
         <ScrollArea className="h-full">
           {entries.length === 0 ? (
             <Empty>
@@ -198,23 +200,59 @@ export function HistoryTab({ dirty, onLoadIntoEditor, onRolledBack }: HistoryTab
             </div>
           )}
         </ScrollArea>
-      </ResizablePanel>
+    </>
+  )
 
-      <ResizableHandle withHandle />
+  const actions = selected && (
+    <>
+      <Button variant="outline" onClick={() => onLoadIntoEditor(selected.text)}>
+        <FilePenLineIcon data-icon="inline-start" />
+        Load into editor
+      </Button>
+      <Button onClick={() => setRollbackOpen(true)}>
+        <Undo2Icon data-icon="inline-start" />
+        Roll back to this
+      </Button>
+    </>
+  )
 
-      <ResizablePanel defaultSize="72%">
+  // On a phone one primary action stays visible and the rest sits in a menu (docs/wiki/mobile-top-bar.md).
+  const phoneActions = selected && (
+    <>
+      <Button onClick={() => onLoadIntoEditor(selected.text)}>
+        <FilePenLineIcon data-icon="inline-start" />
+        Load into editor
+      </Button>
+      <ToolbarMenu label="More actions">
+        <DropdownMenuItem onClick={() => setRollbackOpen(true)}>
+          <Undo2Icon />
+          Roll back to this
+        </DropdownMenuItem>
+      </ToolbarMenu>
+    </>
+  )
+
+  const detail = (
+    <>
         {selected && live ? (
           <div className="flex h-full flex-col">
-            <TopBar>
-              <Button variant="outline" onClick={() => onLoadIntoEditor(selected.text)}>
-                <FilePenLineIcon data-icon="inline-start" />
-                Load into editor
-              </Button>
-              <Button onClick={() => setRollbackOpen(true)}>
-                <Undo2Icon data-icon="inline-start" />
-                Roll back to this
-              </Button>
-            </TopBar>
+            {isMobile && (
+              <div className="flex shrink-0 items-center gap-2 border-b px-2">
+                <Button
+                  variant="ghost"
+                  onClick={() => closePanel(["revision"])}
+                >
+                  <ArrowLeftIcon data-icon="inline-start" />
+                  Back to versions
+                </Button>
+                <span className="truncate text-sm font-medium">{selected.entry.title}</span>
+              </div>
+            )}
+            {isMobile ? (
+              <div className="flex shrink-0 items-center gap-2 border-b p-2">{phoneActions}</div>
+            ) : (
+              <TopBar>{actions}</TopBar>
+            )}
             <ScrollArea horizontal className="min-h-0 flex-1">
               <DiffView original={live.text} modified={selected.text} />
             </ScrollArea>
@@ -232,8 +270,41 @@ export function HistoryTab({ dirty, onLoadIntoEditor, onRolledBack }: HistoryTab
             </EmptyHeader>
           </Empty>
         )}
+    </>
+  )
+
+  // Under 768px the list and the detail take turns; the URL decides, so Back returns to the list.
+  const mobile = (
+    <div className="h-full bg-card">
+      {revision === undefined ? (
+        list
+      ) : selected && live ? (
+        detail
+      ) : (
+        <div className="flex flex-col gap-2 p-4">
+          <Button variant="ghost" className="self-start" onClick={() => closePanel(["revision"])}>
+            <ArrowLeftIcon data-icon="inline-start" />
+            Back to versions
+          </Button>
+          <Skeleton className="h-14 w-full" />
+        </div>
+      )}
+    </div>
+  )
+
+  return (
+    <>
+      {isMobile ? mobile : (
+    <ResizablePanelGroup orientation="horizontal" className="h-full">
+      <ResizablePanel defaultSize="28%" minSize="20%" maxSize="45%" className="bg-card">
+        {list}
       </ResizablePanel>
+
+      <ResizableHandle withHandle />
+
+      <ResizablePanel defaultSize="72%">{detail}</ResizablePanel>
     </ResizablePanelGroup>
+      )}
 
       {selected && live && (
         <>

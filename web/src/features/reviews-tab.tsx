@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { ClipboardCheckIcon, PlayIcon } from "lucide-react"
 
+import { SummaryRow } from "@/components/summary-row"
 import { TopBar, TopBarTitle } from "@/components/top-bar"
 import { ToolbarAction } from "@/components/toolbar-action"
+import { DesktopOnly, PhoneOnly } from "@/components/toolbar-mobile"
+import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -90,21 +93,39 @@ export function ReviewsTab({ onAskAssistant }: { /** Offered when the Assistant 
   const sites = useRunningSites(open !== undefined)
   const onOpen = useCallback((review: Review) => openPanel({ review: String(review.id) }), [openPanel])
 
+  const status = (
+    <>
+      {running && (
+        <Badge variant="outline">
+          <Spinner className="size-3" />
+          Review running
+        </Badge>
+      )}
+      {reply?.ok === true && reply.schedule && <span className="text-xs text-muted-foreground">{nextReviewLabel(reply.schedule, now)}</span>}
+    </>
+  )
+
   return (
     <div className="flex h-full flex-col">
-      <TopBarTitle>
-        {running && (
-          <Badge variant="outline">
-            <Spinner className="size-3" />
-            Review running
-          </Badge>
-        )}
-        {reply?.ok === true && reply.schedule && <span className="text-xs text-muted-foreground">{nextReviewLabel(reply.schedule, now)}</span>}
-      </TopBarTitle>
+      {/* On a phone the status goes in a strip above the list, not in the bar. */}
+      <TopBarTitle>{status}</TopBarTitle>
+      {(running || (reply?.ok === true && reply.schedule)) && (
+        <div className="flex shrink-0 border-b px-4 py-2 md:hidden">
+          <SummaryRow label="Review status" className="flex-1">{status}</SummaryRow>
+        </div>
+      )}
       <TopBar>
-        <ToolbarAction label="Review now" disabled={running || starting} onClick={() => void start()}>
-          <PlayIcon />
-        </ToolbarAction>
+        <DesktopOnly>
+          <ToolbarAction label="Review now" disabled={running || starting} onClick={() => void start()}>
+            <PlayIcon />
+          </ToolbarAction>
+        </DesktopOnly>
+        <PhoneOnly>
+          <Button disabled={running || starting} onClick={() => void start()}>
+            <PlayIcon data-icon="inline-start" />
+            Review now
+          </Button>
+        </PhoneOnly>
       </TopBar>
 
       <div className="relative min-h-0 flex-1">

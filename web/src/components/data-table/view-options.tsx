@@ -9,11 +9,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 
-/** The "Columns" menu: a checkbox per hideable column. */
+/** The "Columns" menu: a checkbox per hideable column. Hidden under 1024px, where rows are cards and have no columns. */
 export function DataTableViewOptions<TData>({ table, titles }: { table: Table<TData>; titles: Record<string, string> }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+      <DropdownMenuTrigger render={<Button variant="outline" size="sm" className="max-lg:hidden" />}>
         <Columns3Icon data-icon="inline-start" />
         Columns
       </DropdownMenuTrigger>

@@ -23,6 +23,8 @@ import { Input } from "@/components/ui/input"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { ShortcutsPopover } from "@/components/shortcuts-popover"
 import { ToolbarAction } from "@/components/toolbar-action"
+import { DesktopOnly, PhoneOnly, ToolbarMenu } from "@/components/toolbar-mobile"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { altKey, modKey, shiftKey } from "@/lib/keys"
 import { TopBar, TopBarTitle } from "@/components/top-bar"
 import { Spinner } from "@/components/ui/spinner"
@@ -202,6 +204,7 @@ export function EditorTab({
         <>
           <TopBarTitle>{dirty && <Badge variant="secondary">Unsaved changes</Badge>}</TopBarTitle>
           <TopBar>
+            <DesktopOnly>
             <ToolbarAction
               label="Discard changes"
               onClick={() => {
@@ -234,6 +237,33 @@ export function EditorTab({
                 </KbdGroup>
               </TooltipContent>
             </Tooltip>
+            </DesktopOnly>
+            <PhoneOnly>
+              <ToolbarMenu label="More actions">
+                <DropdownMenuItem
+                  disabled={!dirty}
+                  onClick={() => {
+                    onTextChange(baseText)
+                    showNotice(null)
+                  }}
+                >
+                  <Undo2Icon />
+                  Discard changes
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={formatting} onClick={() => void format()}>
+                  <WandSparklesIcon />
+                  Format
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={validating} onClick={validate}>
+                  <CircleCheckIcon />
+                  Validate
+                </DropdownMenuItem>
+              </ToolbarMenu>
+              <Button onClick={review} disabled={!dirty || validating}>
+                <RocketIcon data-icon="inline-start" />
+                Deploy
+              </Button>
+            </PhoneOnly>
           </TopBar>
         </>
       )}

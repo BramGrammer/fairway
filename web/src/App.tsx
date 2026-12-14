@@ -57,8 +57,10 @@ import { RoutesTab } from "@/features/routes-tab"
 import { SettingsDialog } from "@/features/settings-dialog"
 import { useAssistant } from "@/hooks/use-assistant"
 import { useCaddyfile } from "@/hooks/use-caddyfile"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { ToolbarDivider, ToolbarToggle } from "@/components/toolbar-action"
 import { LoginView } from "@/components/login-form"
+import { MobileNav } from "@/components/mobile-nav"
 import { UserMenu } from "@/components/user-menu"
 import { api, onSessionLost, type StatusInfo } from "@/lib/api"
 import { LoginRequiredContext } from "@/lib/login-context"
@@ -173,6 +175,7 @@ function NoAuthAlert() {
 
 function Editor({ user, onLogout }: { user: string | null; onLogout: () => void }) {
   const { page: view, params, navigate, openPanel, replaceParams, closePanel, linkProps } = useRouter()
+  const isPhone = useIsMobile()
   const [topBarSlot, setTopBarSlot] = useState<HTMLElement | null>(null)
   const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null)
   const caddyfile = useCaddyfile()
@@ -217,7 +220,9 @@ function Editor({ user, onLogout }: { user: string | null; onLogout: () => void 
   const current = NAV.find((item) => item.id === view)!
 
   return (
-    <SidebarProvider className="h-svh">
+    <SidebarProvider className="h-dvh">
+      {/* Under 768px the bottom bar is the only navigation, so the off-canvas sheet is not mounted (Ctrl/Cmd+B would open it). */}
+      {!isPhone && (
       <Sidebar collapsible="icon" variant="inset">
         <SidebarHeader>
           <div className="flex items-center gap-2 p-1">
@@ -278,24 +283,30 @@ function Editor({ user, onLogout }: { user: string | null; onLogout: () => void 
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>
+      )}
 
-      <SidebarInset className={cn("h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)]", assistantOffered && assistantOpen && "md:peer-data-[variant=inset]:mr-0")}>
+      <SidebarInset className={cn("h-dvh min-w-0 overflow-hidden md:h-[calc(100dvh-1rem)]", assistantOffered && assistantOpen && "md:peer-data-[variant=inset]:mr-0")}>
         <TopBarSlotProvider value={topBarSlot}>
         <TopBarTitleSlotProvider value={titleSlot}>
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
-          <SidebarTrigger className="-ml-1" />
-          <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-auto" />
-          <h1 className="font-heading font-medium">{current.label}</h1>
-          <div ref={setTitleSlot} className="flex shrink-0 items-center gap-2" />
+        <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 lg:h-14 lg:flex-nowrap lg:py-0">
+          {/* Under 768px the bottom bar navigates, so the sidebar and its trigger are only for wider screens. */}
+          <SidebarTrigger className="-ml-1 max-md:hidden" />
+          <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-auto max-md:hidden" />
+          <h1 className="font-heading font-medium max-md:flex-1 max-md:truncate">{current.label}</h1>
+          <div ref={setTitleSlot} className="hidden min-w-0 items-center gap-2 md:flex md:shrink-0" />
           {/* The padding, undone by the negative margin, leaves room for the 1px a pressed button moves and for focus rings; without it they overflow and a scrollbar appears. */}
-          <div ref={setTopBarSlot} className="-mr-1 -my-1 ml-auto flex min-w-0 items-center gap-2 overflow-x-auto p-1" />
+          {/* Under 768px the page's few actions sit in the title row (the slot has no box of its own, so they are items of the header and a search field can take a row of its own); from 768px they sit beside the title and wrap onto more rows when the sidebar leaves too little room, and from 1024px they stay in one row and scroll sideways if they do not fit. */}
+          <div
+            ref={setTopBarSlot}
+            className="contents md:ml-auto md:flex md:min-w-0 md:flex-1 md:flex-wrap md:items-center md:justify-end md:gap-2 md:max-lg:[&_[data-slot=separator]]:hidden lg:-mr-1 lg:-my-1 lg:flex-initial lg:flex-nowrap lg:overflow-x-auto lg:p-1"
+          />
           {assistantOffered && (
-            <>
-              <ToolbarDivider />
+            <div className="flex items-center gap-2">
+              <ToolbarDivider className="max-md:hidden" />
               <ToolbarToggle label="Assistant" pressed={assistantOpen} onPressedChange={setAssistantOpen}>
                 <SparklesIcon />
               </ToolbarToggle>
-            </>
+            </div>
           )}
         </header>
 
@@ -367,6 +378,7 @@ function Editor({ user, onLogout }: { user: string | null; onLogout: () => void 
         </div>
         </TopBarTitleSlotProvider>
         </TopBarSlotProvider>
+        <MobileNav user={user} onLogout={onLogout} reviewsOffered={reviewsOffered} editorDirty={caddyfile.dirty} />
       </SidebarInset>
       {assistantOffered && assistantOpen && (
         <AssistantPanel
@@ -420,7 +432,7 @@ function Gate() {
     }
   }, [])
 
-  if (gate === "loading") return <div className="min-h-svh bg-background" />
+  if (gate === "loading") return <div className="min-h-dvh bg-background" />
   if (gate.view === "login") return <LoginView onSignedIn={() => void check()} />
   return (
     <LoginRequiredContext value={gate.user !== null}>

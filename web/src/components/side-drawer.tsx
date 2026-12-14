@@ -6,10 +6,18 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import { XIcon } from "lucide-react"
+import { createPortal } from "react-dom"
+import { ChevronLeftIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  useBackEntry,
+  useIsPhone,
+  useModalFocus,
+  useOverlayBox,
+  useScrollLock,
+} from "@/hooks/use-overlay"
 import { cn } from "@/lib/utils"
 import {
   clampDrawerWidth,
@@ -42,11 +50,22 @@ interface SideDrawerProps {
   docked?: boolean
   /** Where the width is remembered; drawers that should not share a width give their own. */
   storageKey?: string
+  /**
+   * Under 768px the drawer is a full-screen overlay and Back should close it. Set this when the drawer's open state is
+   * local (not a router parameter, whose history entry already makes Back close it).
+   */
+  backCloses?: boolean
   onClose: () => void
   children: ReactNode
 }
 
-/** Non-modal panel laid over the right edge of its parent, which must be positioned. Resizable, and Escape closes it. */
+/**
+ * From 768px: a non-modal panel laid over the right edge of its parent, which must be positioned (or, `docked`, a column
+ * beside the page). Resizable, and Escape closes it.
+ * Under 768px: a full-screen modal overlay on the page, with a back button, `dvh`/safe-area sizing, the page behind
+ * inert and locked, and Back closing it. Full screen rather than a bottom sheet: what goes in it (tables, logs, a
+ * conversation) needs the whole width and height.
+ */
 export function SideDrawer({
   label,
   title,
@@ -56,10 +75,16 @@ export function SideDrawer({
   fill = false,
   docked = false,
   storageKey = DRAWER_STORAGE_KEY,
+  backCloses = false,
   onClose,
   children,
 }: SideDrawerProps) {
   const ref = useRef<HTMLElement>(null)
+  const phone = useIsPhone()
+  const box = useOverlayBox(phone)
+  useBackEntry(phone && backCloses, onClose)
+  useScrollLock(phone)
+  useModalFocus(phone, ref)
   const [width, setWidth] = useState(() => readWidth(storageKey))
 
   const resize = useCallback((next: number) => {
@@ -72,7 +97,7 @@ export function SideDrawer({
     const drawer = ref.current
     const parent = drawer?.parentElement
     // A docked drawer covers nothing, so there is nothing to stay clear of.
-    if (docked || !drawer || !parent) return
+    if (docked || phone || !drawer || !parent) return
     const publish = () =>
       parent.style.setProperty("--side-drawer-width", `${drawer.offsetWidth}px`)
     publish()
@@ -82,7 +107,7 @@ export function SideDrawer({
       observer.disconnect()
       parent.style.removeProperty("--side-drawer-width")
     }
-  }, [docked])
+  }, [docked, phone])
 
   useEffect(() => {
     try {
@@ -96,12 +121,12 @@ export function SideDrawer({
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
       // A docked drawer stays beside the page, so Escape in the page must not close it.
-      if (docked && !ref.current?.contains(document.activeElement)) return
+      if (docked && !phone && !ref.current?.contains(document.activeElement)) return
       onClose()
     }
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
-  }, [onClose, docked])
+  }, [onClose, docked, phone])
 
   const startDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -116,6 +141,45 @@ export function SideDrawer({
     window.addEventListener("pointerup", stop)
   }
 
+  if (phone) {
+    return createPortal(
+      <section
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        className="fixed top-0 left-0 z-40 flex h-dvh w-full flex-col overscroll-contain bg-background pr-safe pl-safe outline-none"
+        style={box ? { height: box.height, transform: `translateY(${box.top}px)` } : undefined}
+      >
+        <div className="flex shrink-0 items-center gap-1 border-b pt-safe pr-2 pl-1">
+          <div className="flex min-h-14 min-w-0 flex-1 items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11 shrink-0"
+              aria-label={`Close ${label}`}
+              onClick={onClose}
+            >
+              <ChevronLeftIcon className="size-6" />
+            </Button>
+            {title}
+          </div>
+          <div className="flex shrink-0 items-center gap-1 [&_button]:min-h-11 [&_button]:min-w-11">{actions}</div>
+        </div>
+        {tabs}
+        {fill ? (
+          <div className="flex min-h-0 flex-1 flex-col pb-safe">{children}</div>
+        ) : (
+          <ScrollArea className="min-h-0 flex-1">
+            <div className={cn("pb-safe", !flush && "px-4 py-4")}>{children}</div>
+          </ScrollArea>
+        )}
+      </section>,
+      document.body
+    )
+  }
+
   return (
     <section
       ref={ref}
@@ -124,7 +188,7 @@ export function SideDrawer({
         "flex flex-col",
         !docked && "bg-card",
         docked
-          ? "relative h-svh shrink-0 text-sidebar-foreground"
+          ? "relative h-dvh shrink-0 text-sidebar-foreground"
           : "absolute inset-y-0 right-0 z-10 border-l shadow-[-8px_0_24px_-16px_rgb(0_0_0/0.25)]"
       )}
       style={{ width, maxWidth: docked ? "50%" : "70%" }}

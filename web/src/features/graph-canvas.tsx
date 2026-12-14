@@ -1,13 +1,18 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react"
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react"
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-
-interface View {
-  x: number
-  y: number
-  k: number
-}
+import {
+  MARGIN,
+  clampView,
+  fitView,
+  minScale,
+  panView,
+  pinchView,
+  zoomAt,
+  type Point,
+  type View,
+} from "@/lib/graph-view"
 
 export interface CanvasHandle {
   /** Scales and positions the content to fit the visible area. */
@@ -16,15 +21,13 @@ export interface CanvasHandle {
   reveal: (element: HTMLElement, rightInset: number) => void
 }
 
-const MIN_K = 0.25
-const MAX_K = 2.5
-const MARGIN = 24
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
+/** How far a pointer travels before a press counts as a drag rather than a click; a finger shakes more than a mouse. */
+const SLOP = { mouse: 4, touch: 10 }
 
-/** Zooms to `k` while the point under (px, py) stays where it is. */
-const zoomAt = (view: View, k: number, px: number, py: number): View => {
-  const next = clamp(k, MIN_K, MAX_K)
-  return { k: next, x: px - ((px - view.x) * next) / view.k, y: py - ((py - view.y) * next) / view.k }
+/** What the gesture in progress started from: the view, and where each pointer (at most two) was. */
+interface Gesture {
+  view: View
+  from: Map<number, Point>
 }
 
 interface GraphCanvasProps {
@@ -38,37 +41,47 @@ interface GraphCanvasProps {
   children: ReactNode
 }
 
-/** A pan and zoom surface: drag to move, scroll to zoom, buttons for zoom and fit. The content keeps its own size. */
+/**
+ * A pan and zoom surface: drag to move, scroll or pinch to zoom, buttons for zoom and fit. The content keeps its own
+ * size. One finger pans and two pinch; the surface takes over all touch gestures (`touch-action: none`).
+ */
 export function GraphCanvas({ width, height, fitKey, onBackgroundClick, ref, children }: GraphCanvasProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const size = useRef({ width, height })
   const moved = useRef(false)
-  const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 })
+  const [view, setViewState] = useState<View>({ x: 0, y: 0, k: 1 })
+  const current = useRef(view)
+  const pointers = useRef(new Map<number, Point & { touch: boolean }>())
+  const gesture = useRef<Gesture | null>(null)
   const [smooth, setSmooth] = useState(false)
+
+  const setView = useCallback((next: View | ((v: View) => View)) => {
+    current.current = typeof next === "function" ? next(current.current) : next
+    setViewState(current.current)
+  }, [])
 
   useEffect(() => {
     size.current = { width, height }
   }, [width, height])
 
-  const fit = (animate: boolean) => {
-    const box = viewport.current?.getBoundingClientRect()
-    if (!box) return
-    const { width: w, height: h } = size.current
-    const k = clamp(Math.min((box.width - MARGIN) / w, (box.height - MARGIN) / h), 0.4, 1.2)
-    setSmooth(animate)
-    // Content smaller than the area sits in the middle; larger content starts at the top left.
-    setView({
-      k,
-      x: w * k < box.width ? (box.width - w * k) / 2 : 0,
-      y: h * k < box.height ? (box.height - h * k) / 2 : 0,
-    })
-  }
+  const fit = useCallback(
+    (animate: boolean) => {
+      const box = viewport.current?.getBoundingClientRect()
+      if (!box) return
+      setSmooth(animate)
+      setView(fitView(box, size.current))
+    },
+    [setView]
+  )
+
+  /** The scale limit for zooming out: the usual one, or the fit when the content is wider than a phone. */
+  const floor = (box: DOMRect) => minScale(box, size.current)
 
   const zoomBy = (factor: number) => {
     const box = viewport.current?.getBoundingClientRect()
     if (!box) return
     setSmooth(true)
-    setView((v) => zoomAt(v, v.k * factor, box.width / 2, box.height / 2))
+    setView((v) => zoomAt(v, v.k * factor, box.width / 2, box.height / 2, floor(box)))
   }
 
   useImperativeHandle(ref, () => ({
@@ -90,7 +103,7 @@ export function GraphCanvas({ width, height, fitKey, onBackgroundClick, ref, chi
   // First fit, and again when the key changes (a new search, say); adding or removing a group keeps the view.
   useEffect(() => {
     fit(false)
-  }, [fitKey])
+  }, [fitKey, fit])
 
   // Scrolling zooms towards the pointer; this needs a listener that can cancel the page scroll.
   useEffect(() => {
@@ -101,34 +114,78 @@ export function GraphCanvas({ width, height, fitKey, onBackgroundClick, ref, chi
       const box = el.getBoundingClientRect()
       const factor = Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015))
       setSmooth(false)
-      setView((v) => zoomAt(v, v.k * factor, event.clientX - box.left, event.clientY - box.top))
+      setView((v) => zoomAt(v, v.k * factor, event.clientX - box.left, event.clientY - box.top, floor(box)))
     }
     el.addEventListener("wheel", onWheel, { passive: false })
     return () => el.removeEventListener("wheel", onWheel)
-  }, [])
+  }, [setView])
 
-  const startDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
-    const origin = { x: event.clientX, y: event.clientY }
-    const start = view
-    moved.current = false
-    const move = (e: PointerEvent) => {
-      const dx = e.clientX - origin.x
-      const dy = e.clientY - origin.y
-      if (!moved.current && Math.hypot(dx, dy) < 4) return
+  /** Starts measuring from where things are now: the view, and where each pointer is. */
+  const rebase = () => {
+    gesture.current = {
+      view: current.current,
+      from: new Map([...pointers.current].map(([id, p]) => [id, { x: p.x, y: p.y }])),
+    }
+  }
+
+  const startPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return
+    if (pointers.current.size >= 2) return
+    if (pointers.current.size === 0) moved.current = false
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY, touch: event.pointerType !== "mouse" })
+    rebase()
+  }
+
+  // Moves and releases are heard on the window, so a drag carries on when the pointer leaves the surface. The events
+  // are not captured on the surface: that would turn the click on a node into a click on the surface.
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const pointer = pointers.current.get(event.pointerId)
+      const start = gesture.current
+      const el = viewport.current
+      if (!pointer || !start || !el) return
+      pointer.x = event.clientX
+      pointer.y = event.clientY
+      const box = el.getBoundingClientRect()
+      const local = (p: Point): Point => ({ x: p.x - box.left, y: p.y - box.top })
+      const next = (() => {
+        if (pointers.current.size >= 2) {
+          const [a, b] = [...pointers.current.keys()]
+          const [a0, b0, a1, b1] = [start.from.get(a), start.from.get(b), pointers.current.get(a), pointers.current.get(b)]
+          if (!a0 || !b0 || !a1 || !b1) return null
+          return pinchView(start.view, local(a0), local(b0), local(a1), local(b1), floor(box))
+        }
+        const from = start.from.get(event.pointerId)
+        if (!from) return null
+        const [dx, dy] = [event.clientX - from.x, event.clientY - from.y]
+        if (!moved.current && Math.hypot(dx, dy) < (pointer.touch ? SLOP.touch : SLOP.mouse)) return null
+        return panView(start.view, dx, dy)
+      })()
+      if (!next) return
       moved.current = true
       setSmooth(false)
-      setView({ ...start, x: start.x + dx, y: start.y + dy })
+      // A finger can fling the content out of sight with no wheel to bring it back; a mouse keeps its old freedom.
+      setView(pointer.touch ? clampView(next, box, size.current) : next)
     }
-    const stop = () => {
-      window.removeEventListener("pointermove", move)
-      window.removeEventListener("pointerup", stop)
-      // The click that ends a drag arrives right after; it should not count as a click.
-      setTimeout(() => (moved.current = false), 0)
+    const stop = (event: PointerEvent) => {
+      if (!pointers.current.delete(event.pointerId)) return
+      // One finger left after a pinch carries on as a pan from where it is, without a jump.
+      if (pointers.current.size > 0) rebase()
+      else {
+        gesture.current = null
+        // The click that ends a drag arrives right after; it should not count as a click.
+        setTimeout(() => (moved.current = false), 0)
+      }
     }
     window.addEventListener("pointermove", move)
     window.addEventListener("pointerup", stop)
-  }
+    window.addEventListener("pointercancel", stop)
+    return () => {
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", stop)
+      window.removeEventListener("pointercancel", stop)
+    }
+  }, [setView])
 
   const grid = 24 * view.k
   return (
@@ -141,7 +198,7 @@ export function GraphCanvas({ width, height, fitKey, onBackgroundClick, ref, chi
         backgroundSize: `${grid}px ${grid}px`,
         backgroundPosition: `${view.x}px ${view.y}px`,
       }}
-      onPointerDown={startDrag}
+      onPointerDown={startPointer}
       onClickCapture={(event) => {
         if (moved.current) {
           event.stopPropagation()
@@ -162,7 +219,7 @@ export function GraphCanvas({ width, height, fitKey, onBackgroundClick, ref, chi
         {children}
       </div>
       <div
-        className="absolute bottom-3 left-3 flex flex-col gap-1"
+        className="absolute bottom-3 left-3 flex flex-col gap-1 pb-safe pl-safe"
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
       >

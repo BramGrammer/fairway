@@ -9,10 +9,10 @@ import {
 } from "@tanstack/react-table"
 
 import { DataTableColumnHeader } from "@/components/data-table/column-header"
-import { DataTable } from "@/components/data-table/data-table"
+import { DataTable, type DataTableCard } from "@/components/data-table/data-table"
 import { DataTableViewOptions } from "@/components/data-table/view-options"
+import { SummaryRow } from "@/components/summary-row"
 import { Badge } from "@/components/ui/badge"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { formatAge } from "@/lib/age"
 import {
@@ -73,6 +73,22 @@ export function StatusBadge({ status }: { status: Review["status"] }) {
       {STATUS_LABELS[status]}
     </Badge>
   )
+}
+
+/** Under 1024px: when it started on top, its status at the right, then the period, what it found and what it cost. */
+function reviewCard(now: number): DataTableCard<Review> {
+  return {
+  titles: TITLES,
+  primary: (review) => <span title={new Date(review.startedAt).toLocaleString()}>{formatAge(review.startedAt, now)}</span>,
+  secondary: (review) => [
+    <>
+      <span>{periodLabel(review.period)}</span>
+      {totalTokens(review.usage) !== null && <span className="tabular-nums">{formatTokens(totalTokens(review.usage)!)} tokens</span>}
+    </>,
+    review.status === "running" ? null : <LevelBadges review={review} />,
+  ],
+  badge: (review) => <StatusBadge status={review.status} />,
+  }
 }
 
 /** The Reviews as a data table: when each started, the period it covers, what it found, and what it cost. */
@@ -143,6 +159,8 @@ export function ReviewsTable({
     [now, onOpen],
   )
 
+  const card = useMemo(() => reviewCard(now), [now])
+
   // TanStack's table instance is intentionally not memoized.
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
@@ -160,18 +178,16 @@ export function ReviewsTable({
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-4">
-        <div className="flex items-center gap-2">
+        <SummaryRow label="Reviews summary" className="flex-1 md:flex-nowrap">
           <Badge variant="outline" className="gap-1 font-normal text-muted-foreground">
             <span className="font-medium text-foreground tabular-nums">{reviews.length}</span>
             {reviews.length === 1 ? "review" : "reviews"}
           </Badge>
           {notice && <span className="text-xs text-muted-foreground">{notice}</span>}
-        </div>
+        </SummaryRow>
         <DataTableViewOptions table={table} titles={TITLES} />
       </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <DataTable table={table} empty="No reviews." onRowClick={onOpen} />
-      </ScrollArea>
+      <DataTable table={table} label="Reviews" empty="No reviews." onRowClick={onOpen} card={card} />
     </div>
   )
 }

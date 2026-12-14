@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -496,7 +496,19 @@ function MetricLine({ text, history, small }: { text: ReactNode; history?: numbe
   )
 }
 
-/** A box that shows its traffic in a card on hover, when it has any. */
+/** The traffic card a tap on a box opened: touch has no hover, so the card comes up as a sheet instead. */
+interface TouchCard {
+  id: string
+  title: string
+  detail?: string
+  stats: HostStats
+  windowLabel: string
+}
+
+/** Lets a box show its card on a tap; the graph owns the one card on screen. */
+const TouchCardContext = createContext<((card: TouchCard) => void) | null>(null)
+
+/** A box that shows its traffic in a card on hover, or on a tap with a finger, when it has any. */
 function StatBox({
   stats,
   windowLabel,
@@ -505,10 +517,28 @@ function StatBox({
   children,
   ...props
 }: React.ComponentProps<"div"> & { stats: HostStats | null; windowLabel: string; title: string; detail?: string }) {
+  const showCard = useContext(TouchCardContext)
   if (!stats || stats.requests === 0) return <div {...props}>{children}</div>
   return (
     <Tooltip>
-      <TooltipTrigger delay={250} render={<div {...props} />}>
+      <TooltipTrigger
+        delay={250}
+        render={
+          <div
+            {...props}
+            // A tap shows the card first and the drawer is one more tap away; a mouse or the keyboard opens the drawer
+            // as before. Buttons inside the box (a group's chevron) keep doing their own thing.
+            onClickCapture={(event) => {
+              const target = event.target as Element
+              const inner = target.closest("button, a")
+              if ((event.nativeEvent as PointerEvent).pointerType !== "touch" || !showCard) return
+              if (inner && event.currentTarget.contains(inner)) return
+              event.stopPropagation()
+              showCard({ id: String(props["data-node-id" as keyof typeof props] ?? ""), title, detail, stats, windowLabel })
+            }}
+          />
+        }
+      >
         {children}
       </TooltipTrigger>
       <TooltipContent
@@ -656,6 +686,7 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
   /** Open groups that show every member instead of folding the rest into a "more" row. */
   const [showAll, setShowAll] = useState<Set<string>>(() => new Set())
   const [hovered, setHovered] = useState<string | null>(null)
+  const [touchCard, setTouchCard] = useState<TouchCard | null>(null)
   const [isolate, setIsolate] = useState(false)
   const [weighting, setWeighting] = useState<Weighting>("traffic")
   const [windowSeconds, setWindowSeconds] = useState<number>(WINDOWS[0].seconds)
@@ -680,7 +711,7 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
   const areaRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<CanvasHandle>(null)
 
-  const focus = hovered ?? pinned
+  const focus = hovered ?? touchCard?.id ?? pinned
   const touches = (path: Path, id: string) =>
     path.host === id ||
     path.handler === id ||
@@ -971,6 +1002,7 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
     "data-node-id": id,
     onClick: (event: React.MouseEvent) => {
       event.stopPropagation()
+      setTouchCard(null)
       setPinned(id)
     },
     onKeyDown: (event: React.KeyboardEvent) => {
@@ -996,6 +1028,14 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
     if (group) setExpanded((current) => new Set(current).add(group.id))
     setPinned(id)
   }
+
+  // Escape closes the traffic card first, as it does the drawer.
+  useEffect(() => {
+    if (!touchCard) return
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setTouchCard(null)
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [touchCard])
 
   const closeDrawer = () => {
     setPinned(null)
@@ -1029,6 +1069,7 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
   const statsLine = (stats: HostStats | null) => (stats && stats.requests > 0 ? `${fmtCount(stats.requests)} req` : "")
 
   return (
+    <TouchCardContext value={setTouchCard}>
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
         <ToolbarAction
@@ -1128,7 +1169,10 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
           width={layout.width}
           height={layout.total + 32}
           fitKey={query}
-          onBackgroundClick={() => setPinned(null)}
+          onBackgroundClick={() => {
+            setTouchCard(null)
+            setPinned(null)
+          }}
         >
           <div ref={containerRef} className="relative p-4" style={{ width: layout.width, height: layout.total + 32 }}>
             <div className="relative" style={{ height: layout.total }}>
@@ -1442,6 +1486,36 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
           </div>
         </GraphCanvas>
 
+      {touchCard && (
+        <section
+          aria-label={`${touchCard.title} traffic`}
+          className="absolute inset-x-0 bottom-0 z-10 flex max-h-full flex-col overflow-y-auto rounded-t-xl border-t bg-popover pb-safe text-popover-foreground shadow-lg"
+        >
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-popover px-2 pt-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                const id = touchCard.id
+                setTouchCard(null)
+                setPinned(id)
+              }}
+            >
+              Open details
+            </Button>
+            <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setTouchCard(null)}>
+              <XIcon />
+            </Button>
+          </div>
+          <NodeStatsCard
+            className="w-full"
+            title={touchCard.title}
+            detail={touchCard.detail}
+            stats={touchCard.stats}
+            windowPhrase={touchCard.windowLabel}
+          />
+        </section>
+      )}
+
       {pinned && (
         <RouteDrawer
           name={labelOf(pinned)}
@@ -1469,5 +1543,6 @@ export function RoutesGraph({ sites, query = "" }: { sites: Site[]; query?: stri
       )}
       </div>
     </div>
+    </TouchCardContext>
   )
 }

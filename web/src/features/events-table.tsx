@@ -10,11 +10,11 @@ import {
 import { ArrowRightIcon } from "lucide-react"
 
 import { DataTableColumnHeader } from "@/components/data-table/column-header"
-import { DataTable } from "@/components/data-table/data-table"
+import { DataTable, type DataTableCard } from "@/components/data-table/data-table"
 import { DataTableViewOptions } from "@/components/data-table/view-options"
 import { useRouter } from "@/hooks/use-router"
+import { SummaryRow } from "@/components/summary-row"
 import { Badge } from "@/components/ui/badge"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { formatAge } from "@/lib/age"
 import { EVENT_STATE_LABELS, type Delivery, type EventRecord, type StateName } from "@/lib/events"
 import {
@@ -27,6 +27,7 @@ import {
   TYPE_LABELS,
 } from "@/lib/events-table"
 import { loadTableState, saveTableState } from "@/lib/table-state"
+import { cn } from "@/lib/utils"
 import { formatSpan } from "@/lib/timeline"
 
 const STORAGE_KEY = "fairway.events-table"
@@ -60,7 +61,7 @@ function StateBadge({ state }: { state: StateName | null | undefined }) {
   )
 }
 
-function StatusCell({ event }: { event: EventRecord }) {
+function StatusCell({ event, wrap = false }: { event: EventRecord; wrap?: boolean }) {
   if (event.kind === "state" && event.state) {
     return (
       <span className="inline-flex items-center gap-2">
@@ -78,17 +79,33 @@ function StatusCell({ event }: { event: EventRecord }) {
     )
   }
   return (
-    <span className="block max-w-lg truncate" title={event.message}>
+    <span className={wrap ? "block min-w-0 break-words" : "block max-w-lg truncate"} title={event.message}>
       {event.message}
     </span>
   )
 }
 
+/**
+ * How long ago it was. With a mouse the time of day takes its place while the row is hovered (both sit in the
+ * same spot, so the column keeps its width). Where there is no hover (touch) the time of day is always shown as a
+ * second line. The full date is in the title and, as a machine-readable value, in the `time` element.
+ */
+function TimeCell({ at, now }: { at: number; now: number }) {
+  return (
+    <time dateTime={new Date(at).toISOString()} className="inline-grid" title={new Date(at).toLocaleString()}>
+      <span className="col-start-1 row-start-1 [@media(hover:hover)]:group-hover/row:invisible">{formatAge(at, now)}</span>
+      <span className="col-start-1 row-start-1 [@media(hover:hover)]:invisible [@media(hover:hover)]:group-hover/row:visible [@media(hover:none)]:row-start-2 [@media(hover:none)]:text-xs [@media(hover:none)]:text-muted-foreground">
+        {clockLabel(at, now)}
+      </span>
+    </time>
+  )
+}
+
 /** A link to the Review an Event is about. */
-function ReviewLink({ id, children }: { id: number; children: React.ReactNode }) {
+function ReviewLink({ id, children, stretch = false }: { id: number; children: React.ReactNode; stretch?: boolean }) {
   const { linkProps } = useRouter()
   return (
-    <a className="text-xs underline-offset-2 hover:underline" {...linkProps("reviews", { review: String(id) })}>
+    <a className={cn("text-xs underline-offset-2 hover:underline", stretch && "after:absolute after:inset-0")} {...linkProps("reviews", { review: String(id) })}>
       {children}
     </a>
   )
@@ -108,16 +125,7 @@ export function EventsTable({ events, now, notice }: { events: EventRecord[]; no
         id: "time",
         accessorFn: sortKeys.time,
         header: ({ column }) => <DataTableColumnHeader column={column} title={TITLES.time} />,
-        // How long ago it was; the time of day takes its place while the row is hovered. Both sit in the
-        // same spot, so the column keeps its width.
-        cell: ({ row }) => (
-          <span className="inline-grid" title={new Date(row.original.at).toLocaleString()}>
-            <span className="col-start-1 row-start-1 group-hover/row:invisible">{formatAge(row.original.at, now)}</span>
-            <span className="invisible col-start-1 row-start-1 group-hover/row:visible">
-              {clockLabel(row.original.at, now)}
-            </span>
-          </span>
-        ),
+        cell: ({ row }) => <TimeCell at={row.original.at} now={now} />,
       },
       {
         id: "type",
@@ -155,6 +163,39 @@ export function EventsTable({ events, now, notice }: { events: EventRecord[]; no
     [now],
   )
 
+  // Under 1024px each Event is a card: its name on top (a review opens from anywhere on the card), the alert at the
+  // right, then the type with when it happened, and what changed.
+  const card = useMemo<DataTableCard<EventRecord>>(
+    () => ({
+      titles: TITLES,
+      primary: (event) => {
+        const name = eventName(event)
+        if (event.review) {
+          return (
+            <ReviewLink id={event.review.id} stretch>
+              {name}
+            </ReviewLink>
+          )
+        }
+        return name ? <span className="font-mono text-xs break-all">{name}</span> : <span>{TYPE_LABELS[eventType(event)]}</span>
+      },
+      secondary: (event) => [
+        <>
+          <Badge variant="outline">{TYPE_LABELS[eventType(event)]}</Badge>
+          <time dateTime={new Date(event.at).toISOString()} title={new Date(event.at).toLocaleString()}>
+            {formatAge(event.at, now)} · {clockLabel(event.at, now)}
+          </time>
+        </>,
+        <StatusCell key="status" event={event} wrap />,
+      ],
+      badge: (event) => {
+        const delivery = event.delivery
+        return delivery ? <Badge variant={DELIVERY[delivery].variant}>{DELIVERY[delivery].label}</Badge> : null
+      },
+    }),
+    [now],
+  )
+
   // TanStack's table instance is intentionally not memoized.
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
@@ -172,18 +213,16 @@ export function EventsTable({ events, now, notice }: { events: EventRecord[]; no
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-4">
-        <div className="flex items-center gap-2">
+        <SummaryRow label="Events summary" className="flex-1 md:flex-nowrap">
           <Badge variant="outline" className="gap-1 font-normal text-muted-foreground">
             <span className="font-medium text-foreground tabular-nums">{events.length}</span>
             {events.length === 1 ? "event" : "events"}
           </Badge>
           {notice && <span className="text-xs text-muted-foreground">{notice}</span>}
-        </div>
+        </SummaryRow>
         <DataTableViewOptions table={table} titles={TITLES} />
       </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <DataTable table={table} empty="No events." />
-      </ScrollArea>
+      <DataTable table={table} label="Events" empty="No events." card={card} />
     </div>
   )
 }

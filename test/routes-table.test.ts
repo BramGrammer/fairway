@@ -34,6 +34,10 @@ describe("flattenSites", () => {
     assert.equal(rows[4].rule, null);
     assert.equal(new Set(rows.map((r) => r.id)).size, 6);
   });
+  it("gives each row the node id of its site, the same for every host and rule of it", () => {
+    assert.ok(rows.every((r) => r.nodeId.startsWith("host:")));
+    assert.equal(rows[0].nodeId, rows[1].nodeId);
+  });
   it("flags repeated hosts", () => {
     assert.deepEqual(repeatFlags(rows.map((r) => r.host)), [false, true, false, true, false, false]);
   });

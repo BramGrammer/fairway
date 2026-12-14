@@ -5,6 +5,7 @@ import {
   CheckIcon,
   HistoryIcon,
   MaximizeIcon,
+  MessageSquareIcon,
   RotateCcwIcon,
   SquareIcon,
   SquarePenIcon,
@@ -603,6 +604,7 @@ export function AssistantPanel({
       label="Assistant"
       fill
       docked
+      backCloses
       storageKey="fairway:assistant-width"
       onClose={onClose}
       title={
@@ -617,7 +619,15 @@ export function AssistantPanel({
             variant="ghost"
             onClick={() => setShowPast((shown) => !shown)}
           >
-            {showPast ? <ArrowLeftIcon /> : <HistoryIcon />}
+            {/* On a phone the drawer's own back button closes the panel, so this one is not an arrow. */}
+            {showPast ? (
+              <>
+                <ArrowLeftIcon className="max-md:hidden" />
+                <MessageSquareIcon className="md:hidden" />
+              </>
+            ) : (
+              <HistoryIcon />
+            )}
           </ToolbarAction>
           {(hasConversation || showPast) && (
             <ToolbarAction
@@ -705,7 +715,7 @@ export function AssistantPanel({
           <InputGroupTextarea
             aria-label="Message to the Assistant"
             placeholder="Ask about the Caddyfile"
-            className="max-h-40 min-h-12 px-4 pt-3 pb-1 text-sm"
+            className="max-h-40 min-h-12 px-4 pt-3 pb-1 text-base md:text-sm"
             rows={1}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -729,7 +739,7 @@ export function AssistantPanel({
                 variant="outline"
                 size="icon-sm"
                 aria-label="Stop"
-                className="ml-auto rounded-full"
+                className="ml-auto rounded-full max-md:size-11"
                 onClick={stop}
               >
                 <SquareIcon />
@@ -739,7 +749,7 @@ export function AssistantPanel({
                 variant="default"
                 size="icon-sm"
                 aria-label="Send"
-                className="ml-auto rounded-full"
+                className="ml-auto rounded-full max-md:size-11"
                 onClick={submit}
                 disabled={draft.trim() === ""}
               >

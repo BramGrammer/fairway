@@ -92,6 +92,6 @@ export function ToolbarGroupToggle({ value, label, children }: { value: string; 
 }
 
 /** A thin vertical line between the groups of a top bar or control row. */
-export function ToolbarDivider() {
-  return <Separator orientation="vertical" className="mx-1 data-vertical:h-6 data-vertical:self-auto" />
+export function ToolbarDivider({ className }: { className?: string }) {
+  return <Separator orientation="vertical" className={cn("mx-1 data-vertical:h-6 data-vertical:self-auto", className)} />
 }

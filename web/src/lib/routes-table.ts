@@ -1,4 +1,5 @@
 import type { Chip, Destination, Rule, Site } from "./api.js"
+import { siteNodeId } from "./route-drawer.js"
 import { parsePersistedTable, type PersistedTableOf } from "./table-state.js"
 
 export const COLUMN_IDS = ["host", "path", "destination", "middleware", "activity"] as const
@@ -11,6 +12,8 @@ export interface RouteRow {
   listen: string[]
   rule: Rule | null
   siteMiddleware: Chip[]
+  /** The id of the Site's node in the graph, which opens its drawer (`?node=`). */
+  nodeId: string
 }
 
 /** The most chips or destinations shown inline before the rest collapse into "+N". */
@@ -23,7 +26,7 @@ export function flattenSites(sites: Site[]): RouteRow[] {
     for (const host of site.hosts) {
       const rules: (Rule | null)[] = site.rules.length > 0 ? site.rules : [null]
       rules.forEach((rule, r) => {
-        rows.push({ id: `${s}:${host}:${r}`, host, listen: site.listen, rule, siteMiddleware: site.middleware })
+        rows.push({ id: `${s}:${host}:${r}`, host, listen: site.listen, rule, siteMiddleware: site.middleware, nodeId: siteNodeId(site) })
       })
     }
   })

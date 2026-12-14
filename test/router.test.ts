@@ -75,7 +75,7 @@ describe("parseParams", () => {
   it("drops values that are unknown or invalid", () => {
     // The old "by destination" view is gone, so an old link just shows the graph.
     assert.deepEqual(parseParams("?group=destination", "routes"), {});
-    assert.deepEqual(parseParams("?settings=x&group=graph&source=running&q=&node=", "routes"), {});
+    assert.deepEqual(parseParams("?settings=x&group=cards&source=running&q=&node=", "routes"), {});
     assert.deepEqual(parseParams("?revision=../etc&", "history"), {});
     assert.deepEqual(parseParams(`?q=${"a".repeat(201)}`, "routes"), {});
   });

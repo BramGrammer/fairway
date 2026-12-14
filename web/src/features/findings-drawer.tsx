@@ -21,6 +21,7 @@ export function FindingsDrawer({ findings, onJump, onFormat, formatting, onClose
     <SideDrawer
       label="Findings"
       flush
+      backCloses
       onClose={onClose}
       title={
         <>
