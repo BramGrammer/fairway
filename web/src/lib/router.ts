@@ -10,8 +10,10 @@ export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number]
 export interface Params {
   /** Settings dialog open on this category (any page). */
   settings?: SettingsCategory
-  /** Routes page: how routes are grouped. The graph is the default and is left out. */
-  group?: "table"
+  /** The "More" sheet of the phone navigation is open (any page). In the URL so that Back closes it. */
+  more?: "open"
+  /** Routes page: how routes are grouped. Left out for the default, which is the graph on wide screens and the table on phones; see `routes-grouping.ts`. */
+  group?: "table" | "graph"
   /** Routes page: show the editor's unsaved text. The running config is the default and is left out. */
   source?: "editor"
   /** Routes page: the search text. */
@@ -56,12 +58,12 @@ const isPage = (value: string): value is Page => (PAGES as readonly string[]).in
 
 /** Parameters each page owns. Settings belongs to every page. */
 const OWNED: Record<Page, (keyof Params)[]> = {
-  editor: ["settings"],
-  routes: ["settings", "group", "source", "q", "node", "tab", "client", "path", "status", "range"],
-  history: ["settings", "revision"],
-  events: ["settings"],
-  reviews: ["settings", "review"],
-  logs: ["settings"],
+  editor: ["settings", "more"],
+  routes: ["settings", "more", "group", "source", "q", "node", "tab", "client", "path", "status", "range"],
+  history: ["settings", "more", "revision"],
+  events: ["settings", "more"],
+  reviews: ["settings", "more", "review"],
+  logs: ["settings", "more"],
 }
 
 /** Reads the known parameters of a query string; values that do not validate are dropped. */
@@ -74,8 +76,9 @@ export function parseParams(search: string, page: Page): Params {
   if (owns("settings") && (SETTINGS_CATEGORIES as readonly string[]).includes(settings ?? "")) {
     out.settings = settings as SettingsCategory
   }
+  if (owns("more") && query.get("more") === "open") out.more = "open"
   const group = query.get("group")
-  if (owns("group") && group === "table") out.group = group
+  if (owns("group") && (group === "table" || group === "graph")) out.group = group
   if (owns("source") && query.get("source") === "editor") out.source = "editor"
   const q = query.get("q")
   if (owns("q") && q && q.length <= MAX_TEXT) out.q = q
@@ -97,7 +100,7 @@ export function parseParams(search: string, page: Page): Params {
   return out
 }
 
-const ORDER: (keyof Params)[] = ["settings", "group", "source", "q", "node", "tab", "client", "path", "status", "range", "revision", "review"]
+const ORDER: (keyof Params)[] = ["settings", "more", "group", "source", "q", "node", "tab", "client", "path", "status", "range", "revision", "review"]
 
 /** The URL of a page with its parameters. Parameters the page does not own are left out. */
 export function buildUrl(page: Page, params: Params = {}): string {

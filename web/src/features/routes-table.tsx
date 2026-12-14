@@ -10,12 +10,13 @@ import {
 } from "@tanstack/react-table"
 
 import { DataTableColumnHeader } from "@/components/data-table/column-header"
-import { DataTable } from "@/components/data-table/data-table"
+import { DataTable, type DataTableCard } from "@/components/data-table/data-table"
 import { DataTableViewOptions } from "@/components/data-table/view-options"
 import { DefinitionPopover, DetailText } from "@/components/definition-popover"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useRouter } from "@/hooks/use-router"
 import type { Chip, Site } from "@/lib/api"
 import {
   collapse,
@@ -222,6 +223,7 @@ export function RoutesTable({
   /** The "N sites · N routes" line shown at the left of the toolbar. */
   summary?: ReactNode
 }) {
+  const { openPanel } = useRouter()
   const data = useMemo(() => flattenSites(sites), [sites])
   // The popovers read the Caddyfile when they open. Passing a getter keeps the columns the same while the text changes.
   const textRef = useRef(editorText)
@@ -271,6 +273,23 @@ export function RoutesTable({
     [getEditorText],
   )
 
+  // Under 1024px: the host on top and the middleware count at the right, then the path and the destination.
+  const card = useMemo<DataTableCard<RouteRow>>(
+    () => ({
+      titles: TITLES,
+      primary: (row) => <HostCell row={row} repeat={false} />,
+      secondary: (row) => [
+        <PathCell key="path" row={row} getEditorText={getEditorText} />,
+        <DestinationCell key="destination" row={row} getEditorText={getEditorText} />,
+      ],
+      badge: (row) => (middlewareCount(row) > 0 ? <MiddlewareCell row={row} getEditorText={getEditorText} /> : null),
+      // A tap on the card opens the route drawer; the Path and Destination popovers and the host link stay their own triggers.
+      open: (row) => openPanel({ node: row.nodeId }),
+      openLabel: (row) => `Open details of ${hostLabel(row.host)}`,
+    }),
+    [getEditorText, openPanel],
+  )
+
   // TanStack's table instance is intentionally not memoized.
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
@@ -291,9 +310,7 @@ export function RoutesTable({
         {summary}
         <DataTableViewOptions table={table} titles={TITLES} />
       </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <DataTable table={table} empty="No routes." />
-      </ScrollArea>
+      <DataTable table={table} label="Routes" empty="No routes." card={card} />
     </div>
   )
 }

@@ -7,6 +7,12 @@ import {
 } from "lucide-react"
 
 import { SearchField } from "@/components/search-field"
+import { DesktopOnly, PhoneOnly, ToolbarFilters, ToolbarMenu } from "@/components/toolbar-mobile"
+import {
+  DropdownMenuCheckboxItem,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu"
 import { ToolbarAction, ToolbarDivider, ToolbarToggle } from "@/components/toolbar-action"
 import { TopBar } from "@/components/top-bar"
 import { Badge } from "@/components/ui/badge"
@@ -166,17 +172,18 @@ export function LogsTab({ active }: { active: boolean }) {
     <div className="flex h-full flex-col">
       {active && (
         <TopBar>
-          <div className="flex items-center gap-2">
+          <DesktopOnly>
+          <div className="flex flex-wrap items-center gap-2">
             <SearchField
-              className="w-48"
+              className="w-full md:w-48"
               value={search}
               onChange={setSearch}
               placeholder="Search logs"
               label="Search logs"
             />
-            <ToolbarDivider />
+            <ToolbarDivider className="max-md:hidden" />
             <Select items={LEVELS} value={level} onValueChange={(value) => value && setLevel(value)}>
-              <SelectTrigger className="w-44">
+              <SelectTrigger className="w-full md:w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -189,7 +196,7 @@ export function LogsTab({ active }: { active: boolean }) {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <ToolbarDivider />
+            <ToolbarDivider className="max-md:hidden" />
             <ToggleGroup
               variant="outline"
               spacing={0}
@@ -207,7 +214,7 @@ export function LogsTab({ active }: { active: boolean }) {
             </ToggleGroup>
           </div>
 
-          <ToolbarDivider />
+          <ToolbarDivider className="max-md:hidden" />
 
           <div className="flex items-center gap-1">
             <ToolbarToggle
@@ -222,7 +229,7 @@ export function LogsTab({ active }: { active: boolean }) {
             </ToolbarToggle>
           </div>
 
-          <ToolbarDivider />
+          <ToolbarDivider className="max-md:hidden" />
 
           <ToolbarAction
             label="Clear the list"
@@ -233,6 +240,58 @@ export function LogsTab({ active }: { active: boolean }) {
           >
             <Trash2Icon />
           </ToolbarAction>
+          </DesktopOnly>
+          <PhoneOnly>
+            <ToolbarFilters title="Filters" count={(search ? 1 : 0) + (level !== "all" ? 1 : 0) + (statusClass ? 1 : 0)}>
+              <SearchField value={search} onChange={setSearch} placeholder="Search logs" label="Search logs" className="h-11" />
+              <Select items={LEVELS} value={level} onValueChange={(value) => value && setLevel(value)}>
+                <SelectTrigger className="w-full" aria-label="Level">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {LEVELS.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <ToggleGroup
+                variant="outline"
+                spacing={0}
+                aria-label="Filter by status"
+                className="w-full"
+                value={[statusClass || "all"]}
+                onValueChange={(value) => setStatusClass(value[0] && value[0] !== "all" ? value[0] : "")}
+              >
+                {["all", "2", "3", "4", "5"].map((value) => (
+                  <ToggleGroupItem key={value} value={value} className={cn(PRESSED, "flex-1")}>
+                    {value === "all" ? "All" : `${value}xx`}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </ToolbarFilters>
+            <ToolbarMenu label="Stream actions">
+              <DropdownMenuCheckboxItem checked={paused} onCheckedChange={setPausedTo}>
+                Pause the live stream
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={follow} onCheckedChange={setFollow}>
+                Follow new entries
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() => {
+                  setEntries([])
+                  pending.current = []
+                }}
+              >
+                <Trash2Icon />
+                Clear the list
+              </DropdownMenuItem>
+            </ToolbarMenu>
+          </PhoneOnly>
         </TopBar>
       )}
 

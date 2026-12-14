@@ -68,17 +68,20 @@ export function NodeStatsCard({
   detail,
   stats,
   windowPhrase,
+  className,
 }: {
   title: string
   /** Under the title, before the window: how many sites a group holds, how many aliases a site has. */
   detail?: string
   stats: HostStats
   windowPhrase: string
+  /** Replaces the default width. */
+  className?: string
 }) {
   const split = codeSplit(stats)
   const serverErrors = stats.requests > 0 ? stats.codes["5xx"] / stats.requests : 0
   return (
-    <div className="flex w-72 flex-col text-left">
+    <div className={cn("flex flex-col text-left", className ?? "w-72")}>
       <div className="flex items-start gap-2 px-3.5 pt-3 pb-2.5">
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm leading-tight font-semibold">{title}</p>

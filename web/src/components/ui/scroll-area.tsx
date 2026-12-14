@@ -9,8 +9,11 @@ function ScrollArea({
   children,
   horizontal = false,
   autoHide = false,
+  viewportProps,
   ...props
 }: ScrollAreaPrimitive.Root.Props & {
+  /** Props for the scrolling element itself, e.g. a role and name when it is a region a keyboard can scroll. */
+  viewportProps?: Omit<ScrollAreaPrimitive.Viewport.Props, "className">
   /** Also show a horizontal scrollbar when the content is wider than the area. */
   horizontal?: boolean
   /** Show the scrollbars only while hovering over the area or scrolling it. */
@@ -25,7 +28,10 @@ function ScrollArea({
     >
       <ScrollAreaPrimitive.Viewport
         data-slot="scroll-area-viewport"
-        className="size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1"
+        {...viewportProps}
+        className={cn(
+          "size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1"
+        )}
       >
         {children}
       </ScrollAreaPrimitive.Viewport>

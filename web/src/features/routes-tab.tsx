@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import {
   CircleAlertIcon,
+  EyeIcon,
   FileCodeIcon,
   RefreshCwIcon,
   RouteIcon,
@@ -21,13 +22,24 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup } from "@/components/ui/toggle-group"
 import { SearchField } from "@/components/search-field"
+import { DesktopOnly, PhoneOnly, ToolbarMenu, ToolbarSearch } from "@/components/toolbar-mobile"
+import {
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu"
 import { ToolbarAction, ToolbarDivider, ToolbarGroupToggle } from "@/components/toolbar-action"
 import {
   api,
   type RoutesReply,
   type Site,
 } from "@/lib/api"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useRouter } from "@/hooks/use-router"
+import { groupParamFor, groupingFor, type Grouping } from "@/lib/routes-grouping"
 import { cn } from "@/lib/utils"
 import { RoutesSummary } from "@/features/routes-summary"
 import { RoutesTable } from "@/features/routes-table"
@@ -35,9 +47,7 @@ import { RoutesGraph } from "@/features/routes-graph"
 import { normalizeQuery, siteMatches } from "@/features/routes-filter"
 
 type Source = "running" | "editor"
-type Grouping = "graph" | "site"
 
-const GROUP_PARAM = { graph: undefined, site: "table" } as const
 
 interface RoutesTabProps {
   /** The editor's current text, shown when the source is "Editor". */
@@ -58,10 +68,11 @@ export function RoutesTab({ editorText }: RoutesTabProps) {
   // View state lives in the URL, so a reload or a pasted link shows the same thing.
   const { params, replaceParams } = useRouter()
   const source: Source = params.source ?? "running"
-  const grouping: Grouping = params.group === "table" ? "site" : "graph"
+  const isPhone = useIsMobile()
+  const grouping = groupingFor(params.group, isPhone, params.node !== undefined)
   const search = params.q ?? ""
   const setSource = (value: Source) => replaceParams({ source: value === "editor" ? "editor" : undefined })
-  const setGrouping = (value: Grouping) => replaceParams({ group: GROUP_PARAM[value] })
+  const setGrouping = (value: Grouping) => replaceParams({ group: groupParamFor(value, isPhone) })
   const setSearch = (value: string) => replaceParams({ q: value })
   const [refresh, setRefresh] = useState(0)
   const [result, setResult] = useState<{ key: string; sites: Site[]; error: string | null } | null>(null)
@@ -107,15 +118,16 @@ export function RoutesTab({ editorText }: RoutesTabProps) {
   return (
     <div className="flex h-full flex-col">
       <TopBar>
+        <DesktopOnly>
         <SearchField
-          className="w-64"
+          className="w-full md:w-64"
           value={search}
           onChange={setSearch}
           placeholder="Search hosts, upstreams, middleware"
           label="Search routes"
         />
 
-        <ToolbarDivider />
+        <ToolbarDivider className="max-md:hidden" />
 
         <ToggleGroup
           variant="outline"
@@ -132,7 +144,7 @@ export function RoutesTab({ editorText }: RoutesTabProps) {
           </ToolbarGroupToggle>
         </ToggleGroup>
 
-        <ToolbarDivider />
+        <ToolbarDivider className="max-md:hidden" />
 
         <ToggleGroup
           variant="outline"
@@ -149,7 +161,7 @@ export function RoutesTab({ editorText }: RoutesTabProps) {
           </ToolbarGroupToggle>
         </ToggleGroup>
 
-        <ToolbarDivider />
+        <ToolbarDivider className="max-md:hidden" />
 
         <ToolbarAction
           label="Refresh"
@@ -158,6 +170,37 @@ export function RoutesTab({ editorText }: RoutesTabProps) {
         >
           <RefreshCwIcon />
         </ToolbarAction>
+        </DesktopOnly>
+        <PhoneOnly>
+          <ToolbarSearch
+            value={search}
+            onChange={setSearch}
+            placeholder="Search hosts, upstreams, middleware"
+            label="Search routes"
+          />
+          <ToolbarMenu label="View" icon={EyeIcon}>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Group routes by</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={grouping} onValueChange={(value) => setGrouping(value as Grouping)}>
+                <DropdownMenuRadioItem value="graph">Graph view</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="site">Table view</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Show routes from</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={source} onValueChange={(value) => setSource(value as Source)}>
+                <DropdownMenuRadioItem value="running">Running config</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="editor">Editor text, with unsaved changes</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={loading} onClick={() => setRefresh((count) => count + 1)}>
+              <RefreshCwIcon />
+              Refresh
+            </DropdownMenuItem>
+          </ToolbarMenu>
+        </PhoneOnly>
       </TopBar>
 
       {result?.error && (

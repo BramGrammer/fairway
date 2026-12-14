@@ -60,7 +60,7 @@ export function EventsTab() {
     <div className="flex h-full flex-col">
       <TopBar>
         <Select items={items} value={subject} onValueChange={(value) => value && setSubject(value)}>
-          <SelectTrigger className="w-56" aria-label="Subject">
+          <SelectTrigger className="min-w-0 flex-1 md:w-56 md:flex-none" aria-label="Subject">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

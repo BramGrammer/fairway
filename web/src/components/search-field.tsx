@@ -12,12 +12,14 @@ export function SearchField({
   placeholder,
   label,
   className,
+  autoFocus,
 }: {
   value: string
   onChange: (value: string) => void
   placeholder: string
   label: string
   className?: string
+  autoFocus?: boolean
 }) {
   return (
     <InputGroup className={className}>
@@ -31,6 +33,7 @@ export function SearchField({
         enterKeyHint="search"
         placeholder={placeholder}
         aria-label={label}
+        autoFocus={autoFocus}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => event.key === "Escape" && onChange("")}

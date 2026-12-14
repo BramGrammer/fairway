@@ -40,7 +40,7 @@ export function DiffDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <ScrollArea horizontal className="max-h-[50vh] rounded-lg border">
+        <ScrollArea horizontal className="max-h-[50dvh] rounded-lg border">
           <DiffView original={original} modified={modified} />
         </ScrollArea>
         {children}
