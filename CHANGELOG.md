@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.8.0](https://github.com/BramGrammer/fairway/compare/v0.7.0...v0.8.0) (2026-12-14)
+
+
+### Features
+
+* a card-style routes graph with a hover summary, and New status fix ([5742e32](https://github.com/BramGrammer/fairway/commit/5742e327275a5c46308c413c6627c59c32bc3b07))
+* make Fairway usable on a phone ([7c412e7](https://github.com/BramGrammer/fairway/commit/7c412e7d5f540515e134d510b976a01b331ce95c))
+* make Fairway usable on a phone ([de56e4f](https://github.com/BramGrammer/fairway/commit/de56e4fbd38756ddc05dfe44632a7e7c74890027))
+* restyle the routes graph as cards with a hover summary ([e321d46](https://github.com/BramGrammer/fairway/commit/e321d46414a95df80883a936790e30d768357b54))
+* set the Assistant's answer limit in Settings ([e1c95a5](https://github.com/BramGrammer/fairway/commit/e1c95a528fee32c29cb9dff778383cfabb94f66a))
+* set the Assistant's answer limit in Settings ([3c541d9](https://github.com/BramGrammer/fairway/commit/3c541d96b6dbabcb778687bc3de9e33303f44058))
+
+
+### Bug Fixes
+
+* keep a Subject's State across a reload ([91b4186](https://github.com/BramGrammer/fairway/commit/91b418610e3aa4f9843524ded92a8aadaa273175))
+
 ## [0.7.0](https://github.com/BramGrammer/fairway/compare/v0.6.0...v0.7.0) (2026-11-14)
 
 
